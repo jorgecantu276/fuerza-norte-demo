@@ -65,6 +65,7 @@ export default function Home() {
   const [section, setSection] = useState<Section>('members');
   const [memberId, setMemberId] = useState('');
   const staffLoad = useRef(0);
+  const accessButton = useRef<HTMLButtonElement>(null);
   const [passMethod, setPassMethod] = useState('cash');
   const [passName, setPassName] = useState('');
   const [signupName, setSignupName] = useState('');
@@ -453,6 +454,20 @@ export default function Home() {
     if (response?.result) setScan({ ...(response.result as Omit<Scan, 'memberId'>), memberId: member.id });
   }
 
+  function openScannedMember(id: string) {
+    setSection('members');
+    openMember(id);
+  }
+
+  function handleDeskPayment(id: string, result: 'paid' | 'review') {
+    if (branchId !== activeBranch()) return;
+    setScan((current) => current?.memberId === id ? null : current);
+    void load('staff');
+    if (result === 'paid') window.requestAnimationFrame(() => {
+      if (accessButton.current?.dataset.memberId === id) accessButton.current.focus();
+    });
+  }
+
   async function advanceTime(days: number) {
     const response = await act('advance', { days }, 'Reloj de la demo actualizado.');
     if (response) setScan(null);
@@ -512,7 +527,8 @@ export default function Home() {
     </div>
     {memberReady && <>
       <section className="desk-access" aria-label="Entrada del socio">
-        <button className="button button-secondary" onClick={() => void scanMember()} disabled={busy}><Fingerprint size={17} /> Probar entrada con huella</button>
+        <button className="button button-secondary" ref={accessButton} data-member-id={member.id}
+          onClick={() => void scanMember()} disabled={busy}><Fingerprint size={17} /> Validar entrada con huella</button>
         {currentScan && <div className={`door-result ${currentScan.allowed ? 'door-allowed' : 'door-denied'}`} role="status">
           {currentScan.allowed ? <Check size={16} /> : <CircleAlert size={16} />}
           <div><strong>{currentScan.allowed ? 'Acceso permitido' : 'Acceso denegado'}</strong>
@@ -522,9 +538,9 @@ export default function Home() {
       </section>
       <section className="member-actions" aria-labelledby="renewal-heading">
         <h3 id="renewal-heading">{member.paidThrough ? 'Renovar membresía' : 'Activar membresía'}</h3>
-        <DeskCheckout key={member.id} memberId={member.id} amount={state.settings.price} busy={busy}
-          onManualPayment={(method) => void act('pay', { memberId: member.id, method }, 'Pago registrado.')}
-          onTerminalPayment={() => { setScan(null); void load('staff'); }} />
+        <DeskCheckout key={`${branchId}:${member.id}`} branchId={branchId} memberId={member.id} amount={state.settings.price} busy={busy}
+          onPaymentResult={(result) => handleDeskPayment(member.id, result)}
+          onSessionExpired={() => { if (branchId === activeBranch()) clearStaffSession(); }} />
       </section>
     </>}
     {member.status !== 'pending' && <details key={'whatsapp:' + member.id} className="optional-panel member-contact">
@@ -592,7 +608,7 @@ export default function Home() {
                 {section === 'import' && <button className="button button-secondary" onClick={() => setSection('members')}>Volver a socios</button>}
               </div>
               {group === 'members' && section !== 'import' && <div className="reception-toolbar">
-                <div className="card reception-qr"><StaffQrCheckIn key={branchId} /></div>
+                <div className="card reception-qr"><StaffQrCheckIn key={branchId} onOpenMember={openScannedMember} /></div>
               </div>}
               {tabs && section !== 'import' && <nav className="reception-tabs" aria-label={group === 'members' ? 'Recepción' : 'Caja'}>
                 {tabs.map(({ id, label }) => <button key={id} type="button" aria-current={section === id ? 'page' : undefined}

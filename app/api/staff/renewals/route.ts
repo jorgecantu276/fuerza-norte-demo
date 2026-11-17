@@ -1,3 +1,4 @@
+import { recordManualRenewal } from '@/lib/domain';
 import { listRenewals, setRenewalPhone } from '@/lib/frontdesk-ops';
 import { memberApiError, privateJson } from '@/lib/member-api';
 import { readStaffJson } from '@/lib/staff-auth';
@@ -10,6 +11,15 @@ export async function GET(request: Request) {
   try {
     const { branchId } = await requireBranchStaff(request);
     return privateJson(await listRenewals(branchId));
+  } catch (error) {
+    return memberApiError(error);
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const { branchId } = await requireBranchStaff(request);
+    return privateJson(await recordManualRenewal(await readStaffJson(request), branchId));
   } catch (error) {
     return memberApiError(error);
   }

@@ -77,6 +77,7 @@ test('renewal queue, cash shifts, entry history and payment exceptions', async (
   assert.ok(lifetime > 85_000 && lifetime < 95_000, 'short-lived code expires after about 90 seconds');
   const attempts = await Promise.all([1, 2].map(() => post(paths.scanCode, { code: live.code })));
   assert.equal(attempts.filter(({ allowed }) => allowed).length, 1);
+  assert.equal(attempts.find(({ allowed }) => !allowed).memberId, undefined, 'a used QR does not disclose a member id');
   const checkIns = (await json(paths.scanCode, staff)).items;
   assert.equal(checkIns.length, 1);
   assert.equal(checkIns[0].memberName, active.name);
@@ -101,10 +102,54 @@ test('renewal queue, cash shifts, entry history and payment exceptions', async (
   await json(paths.issueCode, { ...staff, body: { memberId: notEnrolled.id } }, 409);
   const beforeExpiration = await post(paths.issueCode, { memberId: active.id });
   await post(paths.demo, { action: 'advance', days: 90 });
-  assert.equal((await post(paths.scanCode, { code: beforeExpiration.code })).allowed, false);
+  const deniedQr = await post(paths.scanCode, { code: beforeExpiration.code });
+  assert.equal(deniedQr.allowed, false);
+  assert.equal(deniedQr.reason, 'membership_expired');
+  assert.equal(deniedQr.memberId, active.id);
+  assert.equal(deniedQr.memberName, active.name);
   assert.equal((await post(paths.demo, { action: 'scan', memberId: active.id })).result.allowed, false);
   assert.deepEqual((await json(paths.scanCode, staff)).items, latestCheckIns);
   await json(paths.issueCode, { ...staff, body: { memberId: active.id } }, 409);
+
+  // Model a renewal whose response body was lost after the server recorded the payment.
+  await post(paths.demo, { action: 'settings', billing: 'rolling' });
+  await post(paths.cash, { action: 'open', openingAmount: 10_000 });
+  const renewalPayment = { memberId: active.id, method: 'cash', operationId: randomUUID() };
+  await json(paths.renewals, { body: renewalPayment }, 401);
+  const lostReceipt = await request(base, paths.renewals, { ...staff, body: renewalPayment });
+  assert.equal(lostReceipt.status, 200);
+  await lostReceipt.body.cancel();
+
+  const afterRenewal = await json(paths.demo, staff);
+  const renewed = afterRenewal.members.find(({ id }) => id === active.id);
+  assert.equal(renewed.status, 'active');
+  const renewalDays = (Date.parse(renewed.paidThrough) - Date.parse(afterRenewal.now)) / 86_400_000;
+  assert.ok(renewalDays > 27 && renewalDays < 32, 'one rolling month was added');
+
+  const retries = await Promise.all(Array.from({ length: 5 }, () => post(paths.renewals, renewalPayment)));
+  const { paymentId } = retries[0];
+  assert.ok(paymentId);
+  for (const retry of retries) {
+    assert.equal(retry.paymentId, paymentId);
+    assert.equal(retry.replayed, true);
+  }
+  await json(paths.renewals, { ...staff, body: { ...renewalPayment, method: 'transfer' } }, 409);
+
+  const afterRetries = await json(paths.demo, staff);
+  assert.equal(afterRetries.members.find(({ id }) => id === active.id).paidThrough, renewed.paidThrough);
+  const existingPayments = new Set(state.payments.map(({ id }) => id));
+  const newPayments = afterRetries.payments.filter((payment) => payment.memberId === active.id && !existingPayments.has(payment.id));
+  assert.deepEqual(newPayments.map(({ id, amount, method }) => ({ id, amount, method })), [
+    { id: paymentId, amount: state.settings.price, method: 'cash' },
+  ]);
+  assert.ok(!(await json(paths.renewals, staff)).items.some(({ id }) => id === active.id));
+  const renewalShift = (await json(paths.cash, staff)).open;
+  assert.equal(renewalShift.totals.cash, state.settings.price);
+  assert.equal(renewalShift.expectedAmount, 10_000 + state.settings.price);
+  assert.equal(renewalShift.totals.transfer, 0);
+  assert.equal((await post(paths.demo, { action: 'scan', memberId: active.id })).result.allowed, true);
+  const renewedQr = await post(paths.issueCode, { memberId: active.id });
+  assert.equal((await post(paths.scanCode, { code: renewedQr.code })).allowed, true);
 
   // Stripe is exercised with a signed synthetic event. Nothing is sent upstream.
   const stripe = new Stripe('sk_test_local_integration_fixture');

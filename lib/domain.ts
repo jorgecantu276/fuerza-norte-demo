@@ -249,12 +249,14 @@ async function addPayment(db: DatabaseSession, branchId: string, payment: {
   memberId?: string; passId?: string; providerReference?: string; amount: number;
   method: DeskMethod | PaymentProvider; now: Date; applied?: boolean;
 }) {
+  const paymentId = randomUUID();
   await db.query(`
     INSERT INTO demo_payments (gym_id, branch_id, id, member_id, pass_id, provider_reference, amount, method, created_at, applied, cash_shift_id)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
       (SELECT id FROM demo_cash_shifts WHERE gym_id = $1 AND branch_id = $2 AND closed_at IS NULL))`,
-  [gym, branchId, randomUUID(), payment.memberId ?? null, payment.passId ?? null, payment.providerReference ?? null,
+  [gym, branchId, paymentId, payment.memberId ?? null, payment.passId ?? null, payment.providerReference ?? null,
     payment.amount, payment.method, payment.now.toISOString(), payment.applied ?? true]);
+  return paymentId;
 }
 
 function localExpiry(context: ActionContext, member: Member) {
@@ -274,12 +276,42 @@ async function updatePaidThrough(db: DatabaseSession, branchId: string, memberId
   await syncAccess(db, branchId, memberId);
 }
 
-async function recordDeskPayment(context: ActionContext, member: Member, method: DeskMethod) {
+async function recordDeskPayment(context: ActionContext, member: Member, method: DeskMethod, providerReference?: string) {
   if (!member.approved) throw new DemoError('La solicitud requiere aprobación antes del pago.', 409);
   await ensureNoDeskTerminal(context.db, member.branch_id, member.id);
   const { expiry, anchor } = localExpiry(context, member);
-  await addPayment(context.db, member.branch_id, { memberId: member.id, amount: context.settings.price, method, now: context.now });
+  const paymentId = await addPayment(context.db, member.branch_id, {
+    memberId: member.id, amount: context.settings.price, method, now: context.now, providerReference,
+  });
   await updatePaidThrough(context.db, member.branch_id, member.id, expiry, anchor);
+  return paymentId;
+}
+
+export async function recordManualRenewal(input: Record<string, unknown>, branchId: string) {
+  const memberId = identifier(input.memberId).toLowerCase();
+  const operationId = identifier(input.operationId).toLowerCase();
+  const method = deskMethod(input.method);
+  if (method === 'online_demo') throw new DemoError('Elige una forma de pago válida.');
+  const reference = 'desk:renewal:' + operationId;
+
+  return transact(async (db) => {
+    const context = await prepare(db, 'FOR UPDATE', branchId);
+    const [previous] = await db.query<{
+      id: string; branch_id: string; member_id: string | null; method: DeskMethod;
+    }>(`
+      SELECT id, branch_id, member_id, method FROM demo_payments
+      WHERE gym_id = $1 AND provider_reference = $2`, [gym, reference]);
+    if (previous) {
+      if (previous.branch_id !== branchId || previous.member_id !== memberId || previous.method !== method) {
+        throw new DemoError('Este identificador ya se usó para otro pago.', 409);
+      }
+      return { paymentId: previous.id, replayed: true };
+    }
+
+    const member = await findMember(db, memberId, branchId);
+    const paymentId = await recordDeskPayment(context, member, method, reference);
+    return { paymentId, replayed: false };
+  });
 }
 
 async function signupMember({ db, now, branchId }: ActionContext, nameValue: unknown, emailValue: unknown) {

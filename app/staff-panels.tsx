@@ -19,13 +19,14 @@ export class RequestError extends Error {
   }
 }
 
-export async function request<T>(url: string, data?: Record<string, unknown>, method = data ? 'POST' : 'GET'): Promise<T> {
+export async function request<T>(url: string, data?: Record<string, unknown>, method = data ? 'POST' : 'GET', signal?: AbortSignal): Promise<T> {
   const headers = new Headers();
   const branchId = activeBranch();
   if (branchId) headers.set('x-gym-branch', branchId);
   if (data) headers.set('Content-Type', 'application/json');
   const response = await fetch(url, {
     method,
+    signal,
     cache: 'no-store',
     headers,
     body: data ? JSON.stringify(data) : undefined,

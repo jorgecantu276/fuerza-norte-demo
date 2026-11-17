@@ -4,6 +4,7 @@ import {
   Check, CircleAlert, Clock3, Copy, QrCode, Receipt, RotateCcw, Wallet, X,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import type { CheckInResult } from '../lib/check-in';
 import { request } from './staff-panels';
 
 const currency = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -339,10 +340,15 @@ export function MemberQr({ memberId, memberPortal }: { memberId: string; memberP
   </div>;
 }
 
-type CheckInResult = { allowed: boolean; message: string; memberName?: string };
 type RecentCheckIn = { id: string; memberName: string; checkedInAt: string };
 
-export function StaffQrCheckIn() {
+const qrDenialHint: Partial<Record<Extract<CheckInResult, { allowed: false }>['reason'], string>> = {
+  invalid_code: 'Pídele al socio que muestre su QR de entrada.',
+  expired_or_used_code: 'Pídele al socio que genere otro QR de entrada.',
+  member_not_found: 'Busca al socio por nombre para revisar su ficha.',
+};
+
+export function StaffQrCheckIn({ onOpenMember }: { onOpenMember?: (memberId: string) => void }) {
   const { data, reload } = usePanelData<{ items: RecentCheckIn[] }>('/api/staff/check-in?method=qr');
   const input = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
@@ -350,6 +356,8 @@ export function StaffQrCheckIn() {
   const [result, setResult] = useState<CheckInResult | null>(null);
   const [error, setError] = useState('');
   const recent = data?.items.slice(0, 3) ?? [];
+  const deniedMember = result && 'memberId' in result ? result : null;
+  const nextStep = result && !result.allowed ? qrDenialHint[result.reason] : null;
 
   async function checkIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -379,7 +387,17 @@ export function StaffQrCheckIn() {
     </form>
     {error && <div className="staff-qr-result is-denied" role="alert"><CircleAlert size={16} aria-hidden />{error}</div>}
     {result && <div className={'staff-qr-result ' + (result.allowed ? 'is-allowed' : 'is-denied')} role="status">
-      {result.allowed ? <Check size={16} aria-hidden /> : <X size={16} aria-hidden />}<div><strong>{result.message}</strong>{result.memberName && <small>{result.memberName}</small>}</div>
+      {result.allowed ? <Check size={16} aria-hidden /> : <X size={16} aria-hidden />}
+      <div>
+        <strong>{result.message}</strong>
+        {'memberName' in result && <small>{result.memberName}</small>}
+        {nextStep && <small>{nextStep}</small>}
+        {deniedMember && onOpenMember && (
+          <button type="button" className="text-button" onClick={() => onOpenMember(deniedMember.memberId)}>
+            {deniedMember.reason === 'membership_expired' ? 'Renovar' : 'Ver ficha'}
+          </button>
+        )}
+      </div>
     </div>}
     {recent.length > 0 && <details className="staff-qr-history">
       <summary>Entradas recientes con QR</summary>

@@ -13,6 +13,18 @@ const codeFormat = /^FNQR1:[A-Za-z0-9_-]{32}$/;
 
 type CheckInMember = { id: string; name: string; approved: boolean; enrolled: boolean; paid_through: string | Date | null };
 
+const eligibilityMessages = {
+  incomplete_registration: 'Completa el registro con recepción.',
+  membership_expired: 'La membresía no está vigente.',
+};
+type EligibilityReason = keyof typeof eligibilityMessages;
+type UnrecognizedCodeReason = 'invalid_code' | 'expired_or_used_code' | 'member_not_found';
+
+export type CheckInResult =
+  | { allowed: true; message: string; memberName: string }
+  | { allowed: false; message: string; reason: UnrecognizedCodeReason }
+  | { allowed: false; message: string; reason: EligibilityReason; memberId: string; memberName: string };
+
 function digest(code: string) {
   return createHash('sha256').update(code).digest('hex');
 }
@@ -25,9 +37,9 @@ async function currentGymTime(db: DatabaseSession) {
   return shiftDays(new Date(), row?.clock_days ?? 0);
 }
 
-function checkEligibility(member: CheckInMember, now: Date) {
-  if (!member.approved || !member.enrolled) return 'Completa el registro con recepción.';
-  return member.paid_through && new Date(member.paid_through) > now ? null : 'La membresía no está vigente.';
+function checkEligibility(member: CheckInMember, now: Date): EligibilityReason | null {
+  if (!member.approved || !member.enrolled) return 'incomplete_registration';
+  return member.paid_through && new Date(member.paid_through) > now ? null : 'membership_expired';
 }
 
 export async function issueCheckInCode(memberId: string, branchId = defaultBranchId) {
@@ -40,7 +52,7 @@ export async function issueCheckInCode(memberId: string, branchId = defaultBranc
     );
     if (!member) throw new DemoError('No encontramos a este socio.', 404);
     const reason = checkEligibility(member, now);
-    if (reason) throw new DemoError(reason, 409);
+    if (reason) throw new DemoError(eligibilityMessages[reason], 409);
 
     const code = 'FNQR1:' + randomBytes(24).toString('base64url');
     const expiresAt = new Date(Date.now() + codeDurationMs).toISOString();
@@ -56,9 +68,9 @@ export async function issueCheckInCode(memberId: string, branchId = defaultBranc
   });
 }
 
-export async function redeemCheckInCode(input: unknown, staffId: string, branchId = defaultBranchId) {
+export async function redeemCheckInCode(input: unknown, staffId: string, branchId = defaultBranchId): Promise<CheckInResult> {
   const code = typeof input === 'string' && input.length <= 128 ? input.trim() : '';
-  if (!codeFormat.test(code)) return { allowed: false, message: 'El código QR no es válido.' };
+  if (!codeFormat.test(code)) return { allowed: false, reason: 'invalid_code', message: 'El código QR no es válido.' };
 
   return transact(async (db) => {
     const now = await currentGymTime(db);
@@ -67,14 +79,16 @@ export async function redeemCheckInCode(input: unknown, staffId: string, branchI
       + 'AND expires_at > CURRENT_TIMESTAMP RETURNING member_id',
       [gym, branchId, digest(code)],
     );
-    if (!record) return { allowed: false, message: 'El código QR venció o ya se usó.' };
+    if (!record) return { allowed: false, reason: 'expired_or_used_code', message: 'El código QR venció o ya se usó.' };
     const [member] = await db.query<CheckInMember>(
       'SELECT id, name, approved, enrolled, paid_through FROM demo_members WHERE gym_id = $1 AND branch_id = $2 AND id = $3',
       [gym, branchId, record.member_id],
     );
-    if (!member) return { allowed: false, message: 'No encontramos a este socio.' };
+    if (!member) return { allowed: false, reason: 'member_not_found', message: 'No encontramos a este socio.' };
     const reason = checkEligibility(member, now);
-    if (reason) return { allowed: false, message: reason, memberName: member.name };
+    if (reason) return {
+      allowed: false, reason, message: eligibilityMessages[reason], memberId: member.id, memberName: member.name,
+    };
 
     await recordCheckIn(db, branchId, member.id, staffId, now, 'qr');
     return { allowed: true, message: 'Entrada registrada', memberName: member.name };

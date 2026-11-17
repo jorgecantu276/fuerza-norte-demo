@@ -23,7 +23,7 @@ Abre http://127.0.0.1:3000 e inicia sesión. El primer inicio de sesión válido
 
 1. En **Recepción**, agrega un socio y selecciona su ficha. Aprueba la solicitud y registra su huella simulada.
 2. Registra la mensualidad en la ficha y prueba su entrada. Desde **Ver portal** puedes mostrar el pago en línea, el QR y las reservas del socio.
-3. En **Configuración → Simulador de acceso**, avanza el reloj al vencimiento del socio seleccionado. Vuelve a recepción, prueba su entrada, registra una renovación y prueba de nuevo.
+3. En **Configuración → Simulador de acceso**, avanza el reloj al vencimiento del socio seleccionado. Vuelve a Recepción, abre su ficha y valida la entrada. Tras el rechazo, registra la renovación en esa ficha. Cuando se confirme el pago, vuelve a validar la entrada.
 4. En **Recepción → Pases de día**, cobra un pase y marca la entrada. El visitante usa el pase sin registrar una huella.
 5. En **Caja**, revisa el turno, los pagos y las incidencias. Desde **Simulador de acceso** puedes restablecer la demo entre presentaciones.
 
@@ -31,10 +31,11 @@ Abre http://127.0.0.1:3000 e inicia sesión. El primer inicio de sesión válido
 
 - **Clases.** Recepción programa una clase, fija su cupo y consulta las reservas. Un socio con membresía vigente al inicio de la clase reserva desde su portal. Si se llena, entra a la lista de espera. Una cancelación libera el lugar para el primer socio en espera que siga cumpliendo los requisitos.
 - **Recepción → Renovaciones.** Consulta membresías vencidas y las que vencen en los próximos siete días. Selecciona al socio para abrir la misma ficha del directorio, registrar el pago o preparar un mensaje en WhatsApp. El número y el consentimiento se gestionan desde la ficha.
+- **Confirmación de una renovación manual.** Si pierdes la respuesta al registrar efectivo, transferencia o terminal manual, vuelve a la ficha en la misma pestaña y pulsa **Consultar pago**. La app recupera la operación original sin volver a extender la vigencia ni sumar otro pago a Caja. `npm run test:pilot` verifica el reintento y el acceso después de la renovación.
 - **Incidencias de pago.** Revisa cobros fallidos, disputas, reembolsos notificados y pagos que llegaron sin extender la vigencia. Un administrador puede marcar la incidencia como revisada. La revisión conserva el movimiento original.
 - **Corte de caja.** Abre el turno con un fondo, registra los cobros y compara el efectivo esperado con el conteo. Transferencias, terminal y cobros en línea aparecen por separado. El cierre guarda los totales del turno.
 - **Cobro de membresía en terminal.** En la ficha del socio, elige Clip o Mercado Pago Point y selecciona **Enviar a la terminal**. El monto se toma de la mensualidad. Completa el cobro en el lector y selecciona **Consultar pago** para ver el resultado. Si cierras la ficha, al volver puedes consultar el cobro pendiente. La confirmación del proveedor registra el pago y actualiza la vigencia, incluso si la ficha está cerrada. Para registrar un cobro que ya se hizo por separado, usa **Terminal manual**.
-- **Entrada por QR.** Un socio aprobado, vigente y con huella simulada registrada puede generar un QR de un solo uso que dura 90 segundos. Recepción lo lee con un escáner que escribe como teclado o pega el código. El acceso por huella permanece en el simulador.
+- **Entrada por QR.** Un socio aprobado, vigente y con huella simulada registrada puede generar un QR de un solo uso que dura 90 segundos. Recepción lo lee con un escáner que escribe como teclado o pega el código. Si el QR identifica al socio y su membresía venció después de generarlo, **Renovar** abre su ficha. Para volver a validar por QR, el socio genera un código nuevo. El acceso por huella permanece en el simulador.
 
 ## Hospedaje de la demo
 
@@ -125,7 +126,7 @@ La [revisión opcional de textos](tools/copy-qa/README.md) usa un modelo multili
 | Domiciliación con día fijo | Política del primer cobro, prorrateo y reintentos | Cubrir fechas cortas, cambios de plan, pagos manuales y fallas de renovación. |
 | Cambios de base de datos | Migraciones versionadas de PostgreSQL | Actualizar una base existente sin perder altas, pagos ni permisos. |
 | Conciliación y pases en línea | Cuentas de prueba y reglas de cobro del gimnasio | Resolver pagos recibidos sin extender la vigencia, mostrar el estado persistido de la domiciliación y confirmar pases pagados en línea. |
-| Reintentos manuales y volumen histórico | Identificador por pago en recepción, paginación del historial y medición en la nube | Repetir un registro con confirmación perdida y cargar historiales grandes sin extender dos veces ni devolver todo el historial por solicitud. |
+| Volumen histórico | Paginación del historial y medición en la nube | Cargar historiales grandes sin devolver todo el historial por solicitud. |
 | Cobros simultáneos y conciliación | Verificación de Stripe y Mercado Pago con cuentas de prueba reales | Coordinar intentos pendientes entre proveedores y revisar un segundo cobro recibido por el mismo periodo. |
 | Acceso físico | Modelo, firmware, instalación y red de la primera sucursal | Verificar expiración sin internet y reactivación sin volver a registrar la huella. |
 | Recibos y devoluciones | Política del gimnasio piloto | Confirmar las reglas de devolución y el comprobante que recibe el socio. |
