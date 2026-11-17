@@ -61,13 +61,12 @@ interface PaymentAttempt {
   collector_id: string;
   checkout_url: string | null;
   member_portal: boolean;
-  mobile_return: boolean;
 }
 
 export async function getMercadoPagoAttempt(attemptId: string) {
   if (!uuid.test(attemptId)) return undefined;
   const [attempt] = await transact((db) => db.query<PaymentAttempt>(
-    'SELECT id, member_id, expected_paid_through, amount, collector_id, checkout_url, member_portal, mobile_return '
+    'SELECT id, member_id, expected_paid_through, amount, collector_id, checkout_url, member_portal '
     + 'FROM demo_payment_attempts WHERE gym_id = $1 AND id = $2', [gym, attemptId],
   ));
   return attempt;
@@ -79,7 +78,6 @@ export async function createMercadoPagoCheckout(
   amount: number,
   expectedPaidThrough: string | null,
   memberPortal: boolean,
-  mobileReturn = false,
 ) {
   const seller = await mercadoPagoRequest<{ id?: string | number; site_id?: string; tags?: string[] }>(config, '/users/me');
   if (String(seller.id) !== config.sellerId || seller.site_id !== 'MLM'
@@ -91,24 +89,19 @@ export async function createMercadoPagoCheckout(
   const { attempt, created } = await transact(async (db) => {
     await db.query('SELECT id FROM demo_gyms WHERE id = $1 FOR UPDATE', [gym]);
     const [pending] = await db.query<PaymentAttempt>(
-      'SELECT id, member_id, expected_paid_through, amount, collector_id, checkout_url, member_portal, mobile_return '
+      'SELECT id, member_id, expected_paid_through, amount, collector_id, checkout_url, member_portal '
       + 'FROM demo_payment_attempts WHERE gym_id = $1 AND member_id = $2 '
       + 'AND expected_paid_through IS NOT DISTINCT FROM $3::text AND amount = $4 '
       + 'AND collector_id = $5 AND member_portal = $6 AND expires_at > CURRENT_TIMESTAMP '
       + 'ORDER BY expires_at DESC LIMIT 1',
       [gym, memberId, expectedPaidThrough, amount, config.sellerId, memberPortal],
     );
-    if (pending) {
-      if (pending.mobile_return !== mobileReturn) {
-        throw new DemoError('Ya tienes un enlace de pago abierto en otro dispositivo. Termina ese pago o espera a que venza.', 409);
-      }
-      return { attempt: pending, created: false };
-    }
+    if (pending) return { attempt: pending, created: false };
     const [attempt] = await db.query<PaymentAttempt>(
       'INSERT INTO demo_payment_attempts '
-      + '(id, gym_id, member_id, expected_paid_through, amount, collector_id, expires_at, member_portal, mobile_return) '
-      + 'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
-      [randomUUID(), gym, memberId, expectedPaidThrough, amount, config.sellerId, expires.toISOString(), memberPortal, mobileReturn],
+      + '(id, gym_id, member_id, expected_paid_through, amount, collector_id, expires_at, member_portal) '
+      + 'VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+      [randomUUID(), gym, memberId, expectedPaidThrough, amount, config.sellerId, expires.toISOString(), memberPortal],
     );
     return { attempt, created: true };
   });
@@ -116,8 +109,8 @@ export async function createMercadoPagoCheckout(
   if (!created) throw new DemoError('Hay un enlace de Mercado Pago en preparación. Inténtalo de nuevo.', 409);
 
   try {
-    const returnUrl = new URL(mobileReturn ? '/member/payment-return' : '/api/mercadopago/return', config.origin);
-    if (!mobileReturn) returnUrl.searchParams.set('attempt', attempt.id);
+    const returnUrl = new URL('/api/mercadopago/return', config.origin);
+    returnUrl.searchParams.set('attempt', attempt.id);
     const backUrl = returnUrl.toString();
     const preference = await mercadoPagoRequest<{ init_point?: string; collector_id?: string | number }>(config, '/checkout/preferences', {
       external_reference: attempt.id,

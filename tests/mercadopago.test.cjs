@@ -73,10 +73,6 @@ const mpWebhook = load('./app/api/mercadopago/webhook/route.ts');
 const mpReturn = load('./app/api/mercadopago/return/route.ts');
 const staffIssues = load('./app/api/staff/payment-issues/route.ts');
 const stripeWebhook = load('./app/api/stripe/webhook/route.ts');
-const mobileSession = load('./app/api/mobile/session/route.ts');
-const mobileCheckout = load('./app/api/mobile/checkout/route.ts');
-const { createMemberLink } = load('./lib/member-access.ts');
-const { getMercadoPagoAttempt } = load('./lib/pilot-payments.ts');
 const Stripe = load('stripe');
 
 const remotePayments = new Map();
@@ -175,54 +171,4 @@ test('Mercado Pago reconciles scoped MXN renewals and surfaces payment exception
   assert.deepEqual(issues.map(x=>x.kind).sort(),['dispute','failed','refund','unapplied']);
   assert.equal((await staffIssues.PATCH(req('/api/staff/payment-issues',{id:issues.find(x=>x.kind==='unapplied').id,resolved:true},cookie,'PATCH'))).status,200);
   assert.ok((await (await staffIssues.GET(req('/api/staff/payment-issues',null,cookie))).json()).items.find(x=>x.kind==='unapplied').resolved);
-});
-
-test('native Mercado Pago checkout uses the authenticated member and one fixed return flow', async () => {
-  const state = await getDemoState();
-  const member = state.members.find((row) => row.status === 'expired');
-  const otherMember = state.members.find((row) => row.id !== member.id);
-  const link = await createMemberLink(member.id);
-  const inviteToken = new URL(link, 'https://app.example.test').searchParams.get('acceso');
-  const login = await mobileSession.POST(req('/api/mobile/session', { inviteToken }));
-  assert.equal(login.status, 201);
-  const { token } = await login.json();
-  const beforePreferences = preferences.length;
-
-  function native(body, bearer = token) {
-    return mobileCheckout.POST(new Request('https://app.example.test/api/mobile/checkout', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...(bearer ? { authorization: 'Bearer ' + bearer } : {}) },
-      body: JSON.stringify(body),
-    }));
-  }
-
-  assert.equal((await native({ provider: 'mercadopago', memberId: member.id }, null)).status, 401);
-  assert.equal((await native({ provider: 'unknown' })).status, 400);
-  assert.equal((await native({ provider: 'mercadopago', mode: 'subscription' })).status, 400);
-  assert.equal((await native({ provider: 'mercadopago', mode: 'cancel' })).status, 400);
-  assert.equal(preferences.length, beforePreferences);
-
-  const first = await native({ provider: 'mercadopago', mode: 'once', memberId: otherMember.id, mobileReturn: 'https://evil.example' });
-  assert.equal(first.status, 200, (await first.clone().json()).error);
-  assert.equal(first.headers.get('cache-control'), 'no-store');
-  const { url } = await first.json();
-  const preference = preferences.at(-1);
-  const attempt = await getMercadoPagoAttempt(preference.external_reference);
-  assert.equal(attempt.member_id, member.id);
-  assert.equal(attempt.mobile_return, true);
-  assert.deepEqual(preference.back_urls, {
-    success: 'https://app.example.test/member/payment-return',
-    pending: 'https://app.example.test/member/payment-return',
-    failure: 'https://app.example.test/member/payment-return',
-  });
-  const repeated = await native({ provider: 'mercadopago', mode: 'once' });
-  assert.equal(repeated.status, 200);
-  assert.deepEqual(await repeated.json(), { url });
-  assert.equal(preferences.length, beforePreferences + 1);
-
-  const webConflict = await mpCheckout.POST(req('/api/mercadopago/checkout', {
-    memberId: member.id, memberPortal: true,
-  }, 'fuerzanorte_member=' + inviteToken));
-  assert.equal(webConflict.status, 409);
-  assert.equal(preferences.length, beforePreferences + 1);
 });

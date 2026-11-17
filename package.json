@@ -12,7 +12,6 @@
     "test:stress": "node tests/stress.test.mjs",
     "test:staff": "node --test tests/staff.test.mjs",
     "test:pilot": "node --test tests/pilot.test.mjs",
-    "test:mobile": "node --test tests/mobile.test.mjs",
     "test:mercadopago": "node --test tests/mercadopago.test.cjs",
     "test:spei": "node --test tests/spei.test.cjs",
     "test:whatsapp": "node --test tests/whatsapp.test.cjs",

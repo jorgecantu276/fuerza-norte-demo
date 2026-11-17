@@ -5,9 +5,8 @@ node_modules/
 !.env.example
 .data/
 coverage/
-mobile/.expo/
-mobile/dist/
-mobile/ios/
-mobile/android/
-mobile/.env.local
+archive/expo-member-app/mobile/.expo/
+archive/expo-member-app/mobile/dist/
+archive/expo-member-app/mobile/ios/
+archive/expo-member-app/mobile/android/
 next-env.d.ts

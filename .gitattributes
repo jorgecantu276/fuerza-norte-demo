@@ -1,0 +1,2 @@
+# Preserve the archived patch exactly; its context lines contain intentional spaces.
+archive/expo-member-app/integration.patch -text -diff -whitespace

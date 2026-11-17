@@ -2,6 +2,8 @@
 
 Demo comercial en español para mostrar el ciclo de membresía en Matamoros. Incluye una sucursal de muestra y una puerta simulada. Usa datos ficticios y credenciales de prueba.
 
+La app móvil de Expo está pausada desde el 17 de noviembre de 2026. El sistema activo es la web de recepción, administración y portal del socio. El código móvil, su configuración de Expo, las APIs nativas y sus pruebas se conservan en [`archive/expo-member-app/`](archive/expo-member-app/README.md), fuera de las rutas y compilaciones activas. QR, reservas y pagos del portal web siguen disponibles.
+
 ## Inicio local
 
 Requiere Node.js 24 y npm. Copia `.env.example` a `.env.local` y completa `STAFF_ADMIN_EMAIL` y `STAFF_ADMIN_PASSWORD` con los datos de la primera cuenta. Usa una contraseña única de al menos 12 caracteres.
@@ -39,7 +41,7 @@ Abre http://127.0.0.1:3000 e inicia sesión. El primer inicio de sesión válido
 
 ## Hospedaje de la demo
 
-El archivo `render.yaml` configura un servicio Next.js en Render. Para conservar datos entre despliegues, configura `DATABASE_URL` con un proyecto dedicado de PostgreSQL en Supabase. Usa el pool de sesiones de Supabase si el servicio solo tiene acceso IPv4. Configura `APP_BASE_URL` con el origen HTTPS que usarás en la demo. Indica `STAFF_ADMIN_EMAIL` y utiliza la contraseña inicial generada en `STAFF_ADMIN_PASSWORD` para crear la primera cuenta.
+El hospedaje de producción está en evaluación, con preferencia por AWS. La configuración anterior `render.yaml` se conserva como referencia. Para conservar datos entre despliegues, configura `DATABASE_URL` con PostgreSQL persistente. Configura `APP_BASE_URL` con el origen HTTPS del sistema y las credenciales iniciales `STAFF_ADMIN_EMAIL` y `STAFF_ADMIN_PASSWORD`. La app móvil y TestFlight quedan fuera del despliegue actual.
 
 Esta instancia admite un gimnasio de demostración con varias sucursales. Antes de compartir una instancia entre negocios, implementa y verifica el aislamiento entre gimnasios. La API del simulador trabaja con identificadores y fechas de vigencia.
 
@@ -118,8 +120,8 @@ La [revisión opcional de textos](tools/copy-qa/README.md) usa un modelo multili
 
 | Pendiente | Depende de | Prueba de cierre |
 | --- | --- | --- |
-| App de socios en TestFlight y Google Play | Cuentas de publicación, backend HTTPS, privacidad/soporte públicos, cierre operativo de eliminación de cuentas y pruebas en dispositivos | Instalar una compilación firmada, iniciar sesión, generar y validar QR, reservar/cancelar y confirmar una renovación. Proyecto Expo en `mobile/`; instrucciones en `mobile/README.md`. |
-| Demo hospedada y pruebas de Stripe Sandbox | Proyecto Supabase, cuenta Render y credenciales de Stripe de prueba | Recorrer alta, cobro, confirmación y acceso desde dos dispositivos. |
+| App móvil de socios: pausada | Decisión explícita de retomarla; código y configuración preservados en `archive/expo-member-app/` | Antes de reactivarla: backend HTTPS, cuentas de publicación y pruebas en dispositivos. La web debe compilar sin APIs ni dependencias nativas mientras esté pausada. |
+| Web hospedada y pruebas de Stripe Sandbox | Decisión de arquitectura y costos de AWS, PostgreSQL persistente, HTTPS y credenciales de Stripe de prueba | Recorrer alta, cobro, confirmación y acceso desde dos dispositivos. |
 | Gestión de cuentas para el piloto | Recuperación de contraseñas y aislamiento entre gimnasios | Recuperar una cuenta de prueba y verificar que cada negocio solo puede ver y modificar sus propios registros. |
 | Cobros en producción y tarjetas de EE. UU. | Cuenta mexicana del gimnasio y autorización para pruebas reales | Confirmar un cobro inicial y una renovación automáticos en MXN con tarjetas emitidas en EE. UU. |
 | Validación en terminal física | PinPad activado por Clip y Point vinculada en modo PDV, con credenciales y autorización para un cobro real | Confirmar un cobro por terminal en MXN y comprobar el asiento en caja y la vigencia del socio. |

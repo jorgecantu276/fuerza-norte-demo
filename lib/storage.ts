@@ -11,7 +11,6 @@ import { whatsappSchema } from './whatsapp-schema';
 import { speiSchema } from './spei-schema';
 import { clipSchema } from './clip-schema';
 import { pointSchema } from './point-schema';
-import { mobileSchema } from './mobile-schema';
 
 export interface DatabaseSession {
   query<Row>(statement: string, parameters?: unknown[]): Promise<Row[]>;
@@ -188,7 +187,6 @@ async function initializeDatabase(): Promise<Database> {
       await session.exec(speiSchema);
       await session.exec(clipSchema);
       await session.exec(pointSchema);
-      await session.exec(mobileSchema);
     });
   } catch (error) {
     await database.close().catch(() => {});

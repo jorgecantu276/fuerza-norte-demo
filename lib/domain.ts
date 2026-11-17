@@ -54,7 +54,7 @@ function iso(value: Timestamp | null): string | null {
   return value === null ? null : new Date(value).toISOString();
 }
 
-export function memberStatus(member: Pick<Member, 'approved' | 'enrolled' | 'paid_through'>, now: Date): MemberStatus {
+function memberStatus(member: Member, now: Date): MemberStatus {
   if (!member.approved) return 'pending';
   if (!member.enrolled || !member.paid_through) return 'approved';
   return new Date(member.paid_through) > now ? 'active' : 'expired';

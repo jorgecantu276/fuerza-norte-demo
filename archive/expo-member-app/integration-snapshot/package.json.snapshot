@@ -1,0 +1,45 @@
+{
+  "name": "gym-membership-demo",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test:demo": "node --test tests/demo.test.mjs",
+    "test:stripe": "node --test tests/stripe.test.mjs",
+    "test:stress": "node tests/stress.test.mjs",
+    "test:staff": "node --test tests/staff.test.mjs",
+    "test:pilot": "node --test tests/pilot.test.mjs",
+    "test:mobile": "node --test tests/mobile.test.mjs",
+    "test:mercadopago": "node --test tests/mercadopago.test.cjs",
+    "test:spei": "node --test tests/spei.test.cjs",
+    "test:whatsapp": "node --test tests/whatsapp.test.cjs",
+    "test:classes": "node --test tests/classes.test.mjs",
+    "test:branches": "node --test tests/branches.test.mjs",
+    "test:clip": "node --test tests/clip.test.cjs",
+    "test:point": "node --test tests/point.test.cjs",
+    "test:desk-terminal": "node --test tests/desk-terminal.test.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.5.16",
+    "@fontsource-variable/geist": "5.3.0",
+    "csv-parse": "7.0.3",
+    "lucide-react": "1.73.0",
+    "next": "16.4.6",
+    "pg": "8.23.1",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "stripe": "23.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/pg": "8.23.1",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3"
+  }
+}
