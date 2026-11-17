@@ -118,6 +118,7 @@ La [revisión opcional de textos](tools/copy-qa/README.md) usa un modelo multili
 
 | Pendiente | Depende de | Prueba de cierre |
 | --- | --- | --- |
+| App de socios en TestFlight y Google Play | Cuentas de publicación, backend HTTPS, privacidad/soporte públicos, cierre operativo de eliminación de cuentas y pruebas en dispositivos | Instalar una compilación firmada, iniciar sesión, generar y validar QR, reservar/cancelar y confirmar una renovación. Proyecto Expo en `mobile/`; instrucciones en `mobile/README.md`. |
 | Demo hospedada y pruebas de Stripe Sandbox | Proyecto Supabase, cuenta Render y credenciales de Stripe de prueba | Recorrer alta, cobro, confirmación y acceso desde dos dispositivos. |
 | Gestión de cuentas para el piloto | Recuperación de contraseñas y aislamiento entre gimnasios | Recuperar una cuenta de prueba y verificar que cada negocio solo puede ver y modificar sus propios registros. |
 | Cobros en producción y tarjetas de EE. UU. | Cuenta mexicana del gimnasio y autorización para pruebas reales | Confirmar un cobro inicial y una renovación automáticos en MXN con tarjetas emitidas en EE. UU. |

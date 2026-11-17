@@ -37,6 +37,7 @@ export const paymentSchema = `
     FOREIGN KEY (gym_id, member_id) REFERENCES demo_members(gym_id,id) ON DELETE CASCADE
   );
   ALTER TABLE demo_payment_attempts ADD COLUMN IF NOT EXISTS member_portal boolean NOT NULL DEFAULT false;
+  ALTER TABLE demo_payment_attempts ADD COLUMN IF NOT EXISTS mobile_return boolean NOT NULL DEFAULT false;
   CREATE INDEX IF NOT EXISTS demo_payment_attempts_member_idx
     ON demo_payment_attempts (gym_id, member_id, expires_at DESC);
 
