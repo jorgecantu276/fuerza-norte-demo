@@ -32,6 +32,23 @@ export function localDay(date: Date): number {
   return localParts(date).day;
 }
 
+export function paidThroughDate(expiry: Date): string {
+  const { year, month, day } = localParts(new Date(expiry.getTime() - 1));
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function expirationAfterPaidThroughDate(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1000 || month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) {
+    return null;
+  }
+  return dateInMatamoros({ year, month, day: day + 1, hour: 0, minute: 0, second: 0, millisecond: 0 });
+}
+
 export function sameLocalDate(first: Date, second: Date): boolean {
   const a = localParts(first);
   const b = localParts(second);

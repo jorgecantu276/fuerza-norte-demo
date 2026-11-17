@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const base = process.env.GYM_TEST_URL ?? "http://127.0.0.1:3000";
+import { fixtureOrigin, staffLogin } from "./fixtures.mjs";
+
+const base = fixtureOrigin();
+let cookie;
 const endpoint = new URL("/api/demo", base);
 
 async function action(action, fields = {}) {
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", cookie },
     body: JSON.stringify({ action, ...fields }),
   });
   const data = await response.json();
@@ -16,7 +19,7 @@ async function action(action, fields = {}) {
 }
 
 async function state() {
-  const response = await fetch(endpoint, { cache: "no-store" });
+  const response = await fetch(endpoint, { cache: "no-store", headers: { cookie } });
   assert.ok(response.ok);
   return response.json();
 }
@@ -28,6 +31,7 @@ function findMember(state, memberId) {
 }
 
 test("demo membership lifecycle and reception check-in", async () => {
+  ({ cookie } = await staffLogin(base));
   const health = await fetch(new URL("/api/health", base));
   assert.deepEqual(await health.json(), { ok: true });
 
@@ -70,7 +74,7 @@ test("demo membership lifecycle and reception check-in", async () => {
   assert.equal(checkIn.state.passes.find(({ id }) => id === pass.id)?.checkedIn, true);
   const repeatCheckIn = await fetch(endpoint, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", cookie },
     body: JSON.stringify({ action: "checkIn", passId: pass.id }),
   });
   assert.equal(repeatCheckIn.status, 409);

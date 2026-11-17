@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
-import { getDemoState } from '../../../lib/domain';
+import { DemoError, getMemberPortalState } from '../../../lib/domain';
+import { getMemberAccess } from '../../../lib/member-access';
+import { memberRequestBody } from '../../../lib/member-api';
+import { getStaff, StaffAuthError } from '../../../lib/staff-auth';
 import { getStripe, stripeIntegration, stripeMetadata } from '../../../lib/stripe';
 
 export const runtime = 'nodejs';
@@ -22,24 +25,21 @@ async function findCustomer(stripe: Stripe, memberId: string, email: string) {
 }
 
 export async function POST(request: Request) {
-  const stripe = getStripe();
-  if (!stripe) return error('Configura Stripe Sandbox para usar el pago en línea.', 503);
-
-  let body: { memberId?: unknown; mode?: unknown } | null;
   try {
-    body = await request.json();
-  } catch {
-    return error('La solicitud de pago no es válida.', 400);
-  }
+    const { memberId, mode, memberPortal } = await memberRequestBody(request);
+    if (typeof memberId !== 'string' || !memberId || (mode !== 'once' && mode !== 'subscription' && mode !== 'cancel')) {
+      return error('Selecciona el socio y el tipo de pago.', 400);
+    }
+    const staff = memberPortal === true ? null : await getStaff(request);
+    if (!staff) {
+      const allowedMember = await getMemberAccess(request);
+      if (!allowedMember) return error('Abre el enlace que te envió recepción.', 401);
+      if (allowedMember !== memberId) return error('El enlace corresponde a otro socio.', 403);
+    }
 
-  const memberId = body?.memberId;
-  const mode = body?.mode;
-  if (typeof memberId !== 'string' || !memberId || (mode !== 'once' && mode !== 'subscription' && mode !== 'cancel')) {
-    return error('Selecciona el socio y el tipo de pago.', 400);
-  }
-
-  try {
-    const state = await getDemoState();
+    const stripe = getStripe();
+    if (!stripe) return error('Configura Stripe Sandbox para usar el pago en línea.', 503);
+    const state = await getMemberPortalState(memberId);
     const member = state.members.find((candidate) => candidate.id === memberId);
     if (!member) return error('No encontramos al socio. Vuelve a abrir su ficha.', 404);
     if (mode !== 'cancel' && (member.status === 'pending' || !member.enrolled)) {
@@ -108,6 +108,7 @@ export async function POST(request: Request) {
     }
 
     const origin = new URL(process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || request.url).origin;
+    const returnQuery = staff ? 'vista=socio&miembro=' + encodeURIComponent(member.id) : 'vista=socio&modo=publico';
     const key = createHash('sha256').update(`${customer.id}:${latest?.id ?? 'first'}:${expectedPaidThrough}`).digest('hex');
     const session = await stripe.checkout.sessions.create({
       customer: customer.id,
@@ -116,8 +117,8 @@ export async function POST(request: Request) {
       locale: 'es',
       allowed_payment_method_types: ['card'],
       adaptive_pricing: { enabled: false },
-      success_url: `${origin}/?vista=socio&miembro=${encodeURIComponent(member.id)}&pago=confirmando`,
-      cancel_url: `${origin}/?vista=socio&miembro=${encodeURIComponent(member.id)}&pago=cancelado`,
+      success_url: `${origin}/?${returnQuery}&pago=confirmando`,
+      cancel_url: `${origin}/?${returnQuery}&pago=cancelado`,
       metadata,
       line_items: [{
         quantity: 1,
@@ -135,6 +136,7 @@ export async function POST(request: Request) {
       ? NextResponse.json({ url: session.url })
       : error('Stripe no devolvió un enlace de pago. Inténtalo nuevamente.', 502);
   } catch (cause) {
+    if (cause instanceof DemoError || cause instanceof StaffAuthError) return error(cause.message, cause.status);
     if (cause instanceof Error && ('type' in cause) && cause.type === 'StripeIdempotencyError') {
       return error('Hay otro pago en proceso para esta membresía. Actualiza la página y vuelve a intentarlo.', 409);
     }

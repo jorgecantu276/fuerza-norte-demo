@@ -12,7 +12,9 @@ services:
         value: 24.14.1
       - key: DATABASE_URL
         sync: false
-      - key: DEMO_ACCESS_TOKEN
+      - key: STAFF_ADMIN_EMAIL
+        sync: false
+      - key: STAFF_ADMIN_PASSWORD
         generateValue: true
       - key: APP_BASE_URL
         sync: false

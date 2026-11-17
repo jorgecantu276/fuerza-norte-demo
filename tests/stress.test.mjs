@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import Stripe from 'stripe';
 
-assert.ok(process.env.GYM_TEST_URL, 'Set GYM_TEST_URL to an isolated loopback demo with synthetic Stripe credentials. This script inserts fixtures.');
-const base = new URL(process.env.GYM_TEST_URL);
-assert.ok(['http:', 'https:'].includes(base.protocol) && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)
-  && !base.username && !base.password, 'GYM_TEST_URL must be a loopback HTTP(S) origin.');
+import { fixtureOrigin, staffLogin } from './fixtures.mjs';
+
+const base = new URL(fixtureOrigin());
+const { cookie } = await staffLogin(base);
 const levels = (process.env.GYM_STRESS_LEVELS ?? '10,25,50').split(',').map(Number);
 assert.ok(levels.length <= 8 && levels.every((level) => Number.isInteger(level) && level >= 1 && level <= 100),
   'GYM_STRESS_LEVELS must contain 1–8 comma-separated concurrency levels between 1 and 100.');
@@ -36,9 +36,7 @@ async function send(spec) {
   const headers = {};
   if (spec.body || spec.payload) headers['content-type'] = 'application/json';
   if (spec.signature) headers['stripe-signature'] = spec.signature;
-  if (!spec.signature && process.env.GYM_TEST_ACCESS_TOKEN) {
-    headers.authorization = `Basic ${Buffer.from(`demo:${process.env.GYM_TEST_ACCESS_TOKEN}`).toString('base64')}`;
-  }
+  if (!spec.signature) headers.cookie = cookie;
   const body = spec.payload ?? (spec.body ? JSON.stringify(spec.body) : undefined);
   const requestStarted = performance.now();
   try {

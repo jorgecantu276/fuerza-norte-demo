@@ -1,37 +1,29 @@
-import { DemoError, getDemoState, runDemoAction } from '../../../lib/domain';
+import { getDemoState, runDemoAction } from '../../../lib/domain';
+import { memberApiError, memberRequestBody, privateJson } from '../../../lib/member-api';
+import { getStaff } from '../../../lib/staff-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function response(data: unknown, status = 200) {
-  return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
-}
-
-function errorResponse(error: unknown) {
-  if (error instanceof DemoError) return response({ error: error.message }, error.status);
-  console.error('Demo API failed', error);
-  return response({ error: 'No se pudo completar la acción. Inténtalo de nuevo.' }, 500);
-}
-
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    return response(await getDemoState());
+    if (!await getStaff(request)) return privateJson({ error: 'Inicia sesión para abrir recepción.' }, 401);
+    return privateJson(await getDemoState());
   } catch (error) {
-    return errorResponse(error);
+    return memberApiError(error);
   }
 }
 
 export async function POST(request: Request) {
-  let input: unknown;
   try {
-    input = await request.json();
-  } catch {
-    return response({ error: 'La solicitud no es válida.' }, 400);
-  }
-
-  try {
-    return response(await runDemoAction(input));
+    const staff = await getStaff(request);
+    if (!staff) return privateJson({ error: 'Inicia sesión para abrir recepción.' }, 401);
+    const input = await memberRequestBody(request);
+    if (staff.role !== 'admin' && (input.action === 'reset' || input.action === 'settings')) {
+      return privateJson({ error: 'Solo un administrador puede realizar esta acción.' }, 403);
+    }
+    return privateJson(await runDemoAction(input));
   } catch (error) {
-    return errorResponse(error);
+    return memberApiError(error);
   }
 }

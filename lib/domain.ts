@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { fixedEnd, localDay, rollingEnd, sameLocalDate, shiftDays } from './domain-calendar';
+import { fixedEnd, localDay, paidThroughDate, rollingEnd, sameLocalDate, shiftDays } from './domain-calendar';
+import { normalizeMemberEmail, normalizeMemberName, parseMemberCsv, type MemberImportRow } from './member-import';
 import { transact, type DatabaseSession } from './storage';
 import { isStripeConfigured } from './stripe';
 
@@ -53,6 +54,19 @@ function memberStatus(member: Member, now: Date): MemberStatus {
   return new Date(member.paid_through) > now ? 'active' : 'expired';
 }
 
+function memberView(member: Member, now: Date, accessUntil: Timestamp | null = null) {
+  return {
+    id: member.id,
+    name: member.name,
+    email: member.email,
+    status: memberStatus(member, now),
+    enrolled: member.enrolled,
+    paidThrough: iso(member.paid_through),
+    paidThroughDate: member.paid_through ? paidThroughDate(new Date(member.paid_through)) : null,
+    accessUntil: iso(accessUntil),
+  };
+}
+
 function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new DemoError('La solicitud no es válida.');
@@ -61,17 +75,15 @@ function object(value: unknown): Record<string, unknown> {
 }
 
 function nameField(value: unknown): string {
-  if (typeof value !== 'string' || value.trim().length < 2 || value.trim().length > 100) {
-    throw new DemoError('Escribe un nombre de 2 a 100 caracteres.');
-  }
-  return value.trim().replace(/\s+/g, ' ');
+  const name = normalizeMemberName(value);
+  if (!name) throw new DemoError('Escribe un nombre de 2 a 100 caracteres.');
+  return name;
 }
 
 function emailField(value: unknown): string {
-  if (typeof value !== 'string' || value.trim().length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) {
-    throw new DemoError('Escribe un correo electrónico válido.');
-  }
-  return value.trim().toLowerCase();
+  const email = normalizeMemberEmail(value);
+  if (!email) throw new DemoError('Escribe un correo electrónico válido.');
+  return email;
 }
 
 function identifier(value: unknown): string {
@@ -171,10 +183,7 @@ async function publicState(db: DatabaseSession, settings?: GymSettings) {
 
   return {
     now: now.toISOString(),
-    members: members.map((member) => ({
-      id: member.id, name: member.name, email: member.email, status: memberStatus(member, now),
-      enrolled: member.enrolled, paidThrough: iso(member.paid_through), accessUntil: iso(member.access_until),
-    })),
+    members: members.map((member) => memberView(member, now, member.access_until)),
     payments: payments.map((payment) => ({
       id: payment.id, memberId: payment.member_id, visitorName: payment.visitor_name, amount: payment.amount,
       method: payment.method, createdAt: new Date(payment.created_at).toISOString(), applied: payment.applied,
@@ -264,19 +273,22 @@ async function recordDeskPayment(context: ActionContext, member: Member, method:
   await updatePaidThrough(context.db, member.id, expiry, anchor);
 }
 
+async function signupMember({ db, now }: ActionContext, nameValue: unknown, emailValue: unknown) {
+  const name = nameField(nameValue);
+  const email = emailField(emailValue);
+  const [member] = await db.query<{ id: string }>(`
+    INSERT INTO demo_members (gym_id, branch_id, id, name, email, created_at)
+    VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (gym_id, email) DO NOTHING RETURNING id`,
+  [gym, branch, randomUUID(), name, email, now.toISOString()]);
+  if (!member) throw new DemoError('Ya existe un registro con este correo.', 409);
+  return { memberId: member.id };
+}
+
 async function runAction(context: ActionContext, body: Record<string, unknown>) {
   const { db, now, settings } = context;
   switch (body.action) {
-    case 'signup': {
-      const name = nameField(body.name);
-      const email = emailField(body.email);
-      const [member] = await db.query<{ id: string }>(`
-        INSERT INTO demo_members (gym_id, branch_id, id, name, email, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (gym_id, email) DO NOTHING RETURNING id`,
-      [gym, branch, randomUUID(), name, email, now.toISOString()]);
-      if (!member) throw new DemoError('Ya existe un registro con este correo.', 409);
-      return { memberId: member.id };
-    }
+    case 'signup':
+      return signupMember(context, body.name, body.email);
     case 'approve': {
       const member = await findMember(db, identifier(body.memberId));
       await db.query('UPDATE demo_members SET approved = true WHERE gym_id = $1 AND branch_id = $2 AND id = $3',
@@ -354,6 +366,97 @@ export async function getDemoState() {
     const { settings } = await prepare(db, 'FOR SHARE');
     return publicState(db, settings);
   });
+}
+
+async function memberPortalState({ db, now, settings }: ActionContext, memberId?: string) {
+  const member = memberId ? await findMember(db, identifier(memberId)) : undefined;
+  return {
+    now: now.toISOString(),
+    members: member ? [memberView(member, now)] : [],
+    payments: [],
+    passes: [],
+    settings: { billing: settings.billing, fixedDay: settings.fixed_day, price: settings.price },
+    dayPassPrice,
+    deviceOnline: false,
+    stripeEnabled: isStripeConfigured(),
+  };
+}
+
+export async function getMemberPortalState(memberId?: string) {
+  return transact(async (db) => memberPortalState(await prepare(db, 'FOR SHARE'), memberId));
+}
+
+export async function submitMemberSignup(body: { name?: unknown; email?: unknown }) {
+  return transact(async (db) => signupMember(await prepare(db), body.name, body.email));
+}
+
+export async function applyMemberDemoPayment(memberId: string) {
+  return transact(async (db) => {
+    const context = await prepare(db);
+    if (isStripeConfigured()) throw new DemoError('Usa Stripe Sandbox para pagar esta membresía.', 409);
+    const member = await findMember(db, identifier(memberId));
+    if (!member.enrolled) throw new DemoError('Recepción debe registrar tu huella antes del pago.', 409);
+    await recordDeskPayment(context, member, 'online_demo');
+    return memberPortalState(context, memberId);
+  });
+}
+
+export async function importMembersFromCsv(csv: string, mode: 'preview' | 'apply') {
+  const rows = parseMemberCsv(csv);
+  return transact(async (db) => {
+    const { now } = await prepare(db, mode === 'apply' ? 'FOR UPDATE' : 'FOR SHARE');
+    const eligible = rows.filter((row) => row.status === 'ready');
+    const matches = await db.query<{ email: string }>(
+      'SELECT lower(email) AS email FROM demo_members WHERE gym_id = $1 AND lower(email) = ANY($2::text[])',
+      [gym, eligible.map((row) => row.email)],
+    );
+    const existing = new Set(matches.map(({ email }) => email));
+    markExistingImports(eligible, existing);
+
+    const pending = eligible.filter((row) => row.status === 'ready');
+    const invalid = rows.filter((row) => row.status === 'invalid').length;
+    let imported = 0;
+    if (mode === 'apply' && invalid === 0 && pending.length > 0) {
+      const records = pending.map((row) => ({
+        id: randomUUID(),
+        name: row.name,
+        email: row.email,
+        paid_through: row.expiry?.toISOString() ?? null,
+        rolling_day: row.expiry ? localDay(row.expiry) : null,
+      }));
+      const inserted = await db.query<{ email: string }>(`
+        INSERT INTO demo_members
+          (gym_id, branch_id, id, name, email, approved, enrolled, paid_through, rolling_day, created_at)
+        SELECT $1::text, $2::text, source.id, source.name, source.email, true, false,
+          source.paid_through, source.rolling_day, $3::timestamptz
+        FROM jsonb_to_recordset($4::jsonb)
+          AS source(id uuid, name text, email text, paid_through timestamptz, rolling_day int)
+        ON CONFLICT (gym_id, email) DO NOTHING RETURNING email`,
+      [gym, branch, now.toISOString(), JSON.stringify(records)]);
+      imported = inserted.length;
+      const insertedEmails = new Set(inserted.map(({ email }) => email));
+      markExistingImports(pending, new Set(pending.filter((row) => !insertedEmails.has(row.email)).map((row) => row.email)));
+    }
+    return {
+      rows: rows.map(({ line, name, email, paidThroughDate, status, message }) =>
+        ({ line, name, email, paidThroughDate, status, ...(message ? { message } : {}) })),
+      summary: {
+        ready: rows.filter((row) => row.status === 'ready').length,
+        existing: rows.filter((row) => row.status === 'existing').length,
+        invalid,
+        imported,
+      },
+    };
+  });
+}
+
+function markExistingImports(rows: MemberImportRow[], existing: Set<string>) {
+  for (const row of rows) {
+    if (existing.has(row.email)) {
+      row.status = 'existing';
+      row.message = 'Este correo ya está registrado. Se conservará su ficha actual.';
+    }
+  }
 }
 
 export async function runDemoAction(input: unknown) {

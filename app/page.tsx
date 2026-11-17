@@ -2,15 +2,16 @@
 
 import {
   Activity, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown,
-  CircleAlert, Clock3, CreditCard, Fingerprint, LayoutDashboard, Link2, LoaderCircle,
-  LockKeyhole, Plus, RotateCcw, Search, Settings, Ticket, UserRound, UsersRound, Wifi, WifiOff, X, Zap,
+  CircleAlert, Clock3, CreditCard, FileUp, Fingerprint, LayoutDashboard, Link2, LoaderCircle,
+  LockKeyhole, LogOut, Plus, RotateCcw, Search, Settings, Ticket, UserRound, UsersRound, Wifi, WifiOff, X, Zap,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
+import { MemberImport, request, RequestError, StaffAccounts, StaffLogin, type Staff } from './staff-panels';
 
 type Status = 'pending' | 'approved' | 'active' | 'expired';
 type Member = {
   id: string; name: string; email: string; status: Status; enrolled: boolean;
-  paidThrough: string | null; accessUntil: string | null; autopay?: boolean;
+  paidThrough: string | null; paidThroughDate?: string | null; accessUntil: string | null; autopay?: boolean;
 };
 type Payment = {
   id: string; memberId: string | null; visitorName: string | null;
@@ -22,7 +23,7 @@ type DemoState = {
   settings: { billing: 'rolling' | 'fixed'; fixedDay: number; price: number };
   stripeEnabled: boolean; deviceOnline: boolean; dayPassPrice: number;
 };
-type Section = 'overview' | 'members' | 'payments' | 'passes' | 'settings';
+type Section = 'overview' | 'members' | 'import' | 'payments' | 'passes' | 'settings';
 type View = 'staff' | 'portal';
 type Scan = { allowed: boolean; message: string; memberId: string };
 type Dialog = 'signup' | 'reset' | null;
@@ -59,18 +60,10 @@ const dateText = (value: string | null) => {
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
 const defaultMemberId = (members: Member[]) =>
   members.find((member) => member.status === 'active')?.id ?? members[0]?.id ?? '';
+const paidDateText = (member: Member) => dateText(member.paidThroughDate ? `${member.paidThroughDate}T12:00:00Z` : member.paidThrough);
 
 function StatusPill({ status }: { status: Status }) {
   return <span className={`status status-${status}`}><i />{statusLabels[status]}</span>;
-}
-
-async function request<T>(url: string, data?: Record<string, unknown>): Promise<T> {
-  const response = await fetch(url, data ? {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
-  } : { cache: 'no-store' });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error ?? 'No se pudo completar la acción.');
-  return body as T;
 }
 
 function PaymentMethod({ value, onChange }: { value: string; onChange: (value: string) => void }) {
@@ -84,8 +77,11 @@ function PaymentMethod({ value, onChange }: { value: string; onChange: (value: s
 }
 
 export default function Home() {
-  const [state, setState] = useState<DemoState | null>(null);
+  const [staff, setStaff] = useState<Staff | null | undefined>(undefined);
+  const [staffState, setStaffState] = useState<DemoState | null>(null);
+  const [memberState, setMemberState] = useState<DemoState | null>(null);
   const [view, setView] = useState<View>('staff');
+  const [publicPortal, setPublicPortal] = useState(false);
   const [section, setSection] = useState<Section>('overview');
   const [memberId, setMemberId] = useState('');
   const [search, setSearch] = useState('');
@@ -102,33 +98,88 @@ export default function Home() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   const [loadError, setLoadError] = useState('');
   const [simulatedAutopay, setSimulatedAutopay] = useState<string[]>([]);
+  const memberPortal = view === 'portal' && (publicPortal || !staff);
+  const state = memberPortal ? memberState : staffState;
+  const staffWorkspace = staff && !memberPortal;
+  const admin = staff?.role === 'admin';
+  const visibleSections = sections.filter(({ id }) => id !== 'settings' || admin);
 
-  async function load() {
+  async function load(source: 'staff' | 'member', initialMemberId?: string) {
     try {
-      const demo = await request<DemoState>('/api/demo');
-      setState(demo);
-      setMemberId((current) => demo.members.some((member) => member.id === current) ? current : defaultMemberId(demo.members));
-      setBilling(demo.settings.billing);
-      setFixedDay(demo.settings.fixedDay);
+      const demo = await request<DemoState>(source === 'staff' ? '/api/demo' : '/api/member');
+      if (source === 'member') {
+        setMemberState(demo);
+      } else {
+        setStaffState(demo);
+        setMemberId((current) => {
+          const selected = initialMemberId ?? current;
+          return demo.members.some((member) => member.id === selected) ? selected : defaultMemberId(demo.members);
+        });
+        setBilling(demo.settings.billing);
+        setFixedDay(demo.settings.fixedDay);
+      }
       setLoadError('');
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'No se pudo cargar la demo.');
+      if (source === 'staff' && error instanceof RequestError && error.status === 401) {
+        clearStaffSession();
+      } else {
+        setLoadError(error instanceof Error ? error.message : 'No se pudo cargar el gimnasio.');
+      }
     }
   }
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('vista') === 'socio') setView('portal');
-    setMemberId(params.get('miembro') ?? '');
-    const payment = params.get('pago') ?? params.get('payment');
-    const refresh = window.setTimeout(() => void load(), 0);
-    if (payment === 'confirmando' || payment === 'success') {
-      setNotice({ text: 'Confirmando el pago con Stripe.' });
-      const followUps = [1500, 3200, 6000].map((delay) => window.setTimeout(() => void load(), delay));
-      return () => [refresh, ...followUps].forEach((timer) => window.clearTimeout(timer));
+    let active = true;
+    const timers: number[] = [];
+    async function initialize() {
+      const url = new URL(window.location.href);
+      const token = url.searchParams.get('acceso');
+      const portalView = Boolean(token) || url.searchParams.get('vista') === 'socio';
+      const separatePortal = Boolean(token) || url.searchParams.get('modo') === 'publico';
+      let linkError: string | undefined;
+      if (portalView) setView('portal');
+      setPublicPortal(separatePortal);
+      if (token) {
+        url.searchParams.delete('acceso');
+        url.searchParams.delete('miembro');
+        url.searchParams.set('vista', 'socio');
+        url.searchParams.set('modo', 'publico');
+        window.history.replaceState({}, '', url);
+        try {
+          await request('/api/member', { action: 'exchange', token });
+        } catch (error) {
+          linkError = error instanceof Error ? error.message : 'El enlace del socio no es válido.';
+        }
+      }
+      let session: Staff | null;
+      try {
+        session = (await request<{ staff: Staff | null }>('/api/staff/session')).staff;
+      } catch (error) {
+        if (active) {
+          setStaff(null);
+          setLoadError(error instanceof Error ? error.message : 'No se pudo verificar la sesión.');
+        }
+        return;
+      }
+      if (!active) return;
+      setStaff(session);
+      const source = portalView && (separatePortal || !session) ? 'member' : 'staff';
+      if (source === 'staff' && !session) return;
+      await load(source, url.searchParams.get('miembro') ?? undefined);
+      if (!active) return;
+      if (linkError) setNotice({ text: linkError, error: true });
+      const payment = url.searchParams.get('pago') ?? url.searchParams.get('payment');
+      if (payment === 'confirmando' || payment === 'success') {
+        setNotice({ text: 'Confirmando el pago con Stripe.' });
+        [1500, 3200, 6000].forEach((delay) => timers.push(window.setTimeout(() => void load(source), delay)));
+      }
+      if (payment === 'cancel' || payment === 'cancelado') setNotice({ text: 'Saliste del proceso de pago.' });
     }
-    if (payment === 'cancel' || payment === 'cancelado') setNotice({ text: 'Saliste del proceso de pago.' });
-    return () => window.clearTimeout(refresh);
+    timers.push(window.setTimeout(() => void initialize(), 0));
+    return () => {
+      active = false;
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
   }, []);
 
   useEffect(() => {
@@ -145,7 +196,7 @@ export default function Home() {
   function chooseMember(id: string) {
     setMemberId(id);
     setScan(null);
-    if (view === 'portal') {
+    if (view === 'portal' && !memberPortal) {
       const url = new URL(window.location.href);
       url.searchParams.set('miembro', id);
       window.history.replaceState({}, '', url);
@@ -155,17 +206,61 @@ export default function Home() {
   function changeView(next: View) {
     setView(next);
     setNotice(null);
+    setLoadError('');
     const url = new URL(window.location.href);
     if (next === 'portal') {
       url.searchParams.set('vista', 'socio');
-      if (member) url.searchParams.set('miembro', member.id);
+      if (staff && member) url.searchParams.set('miembro', member.id);
+      if (!staff) {
+        url.searchParams.set('modo', 'publico');
+        void load('member');
+      }
     } else {
+      setPublicPortal(false);
       url.searchParams.delete('vista');
       url.searchParams.delete('miembro');
+      url.searchParams.delete('modo');
+      if (staff && !staffState) void load('staff');
     }
     url.searchParams.delete('pago');
     url.searchParams.delete('payment');
     window.history.replaceState({}, '', url);
+  }
+
+  function clearStaffSession() {
+    setStaff(null);
+    setStaffState(null);
+    setView('staff');
+    setPublicPortal(false);
+    setSection('overview');
+    setDialog(null);
+    setMemberId('');
+    setScan(null);
+    setSimulatedAutopay([]);
+    setLoadError('');
+    const url = new URL(window.location.href);
+    ['vista', 'miembro', 'modo', 'pago', 'payment'].forEach((key) => url.searchParams.delete(key));
+    window.history.replaceState({}, '', url);
+  }
+
+  function onLogin(session: Staff) {
+    setStaff(session);
+    setLoadError('');
+    setSection('overview');
+    void load('staff');
+  }
+
+  async function logout() {
+    setBusy(true);
+    try {
+      await request('/api/staff/session', undefined, 'DELETE');
+      clearStaffSession();
+      setNotice(null);
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : 'No se pudo cerrar la sesión.', error: true });
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function act(action: string, fields: Record<string, unknown> = {}, success?: string) {
@@ -173,10 +268,11 @@ export default function Home() {
     setNotice(null);
     try {
       const response = await request<{ state: DemoState; result?: unknown }>('/api/demo', { action, ...fields });
-      setState(response.state);
+      setStaffState(response.state);
       if (success) setNotice({ text: success });
       return response;
     } catch (error) {
+      if (error instanceof RequestError && error.status === 401) clearStaffSession();
       setNotice({ text: error instanceof Error ? error.message : 'No se pudo completar la acción.', error: true });
       return null;
     } finally {
@@ -187,6 +283,20 @@ export default function Home() {
   async function submitSignup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const email = signupEmail.trim();
+    if (memberPortal) {
+      setBusy(true);
+      try {
+        await request('/api/member', { action: 'signup', name: signupName.trim(), email });
+        setSignupName('');
+        setSignupEmail('');
+        setNotice({ text: 'Recepción revisará tu solicitud.' });
+      } catch (error) {
+        setNotice({ text: error instanceof Error ? error.message : 'No se pudo enviar la solicitud.', error: true });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const response = await act('signup', { name: signupName.trim(), email }, 'Solicitud registrada.');
     if (!response) return;
     const added = response.state.members.find((candidate) => candidate.email.toLowerCase() === email.toLowerCase());
@@ -198,14 +308,20 @@ export default function Home() {
 
   async function copyLink() {
     if (!member) return;
-    const link = new URL(window.location.origin);
-    link.searchParams.set('vista', 'socio');
-    link.searchParams.set('miembro', member.id);
+    setBusy(true);
     try {
-      await navigator.clipboard.writeText(link.toString());
-      setNotice({ text: 'Enlace del socio copiado.' });
-    } catch {
-      window.prompt('Copia el enlace del socio', link.toString());
+      const { url } = await request<{ url: string }>('/api/member/link', { memberId: member.id });
+      try {
+        await navigator.clipboard.writeText(url);
+        setNotice({ text: 'Enlace del socio copiado.' });
+      } catch {
+        window.prompt('Copia el enlace del socio', url);
+      }
+    } catch (error) {
+      if (error instanceof RequestError && error.status === 401) clearStaffSession();
+      setNotice({ text: error instanceof Error ? error.message : 'No se pudo crear el enlace.', error: true });
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -217,21 +333,36 @@ export default function Home() {
         setNotice({ text: 'Cobro automático simulado desactivado.' });
         return;
       }
-      const result = await act('pay', { memberId: member.id, method: 'online_demo' },
-        mode === 'subscription' ? 'Primer cobro automático simulado registrado.' : 'Pago de prueba registrado.');
+      const successMessage = mode === 'subscription' ? 'Primer cobro automático simulado registrado.' : 'Pago de prueba registrado.';
+      let result: unknown;
+      if (memberPortal) {
+        setBusy(true);
+        try {
+          const response = await request<{ state: DemoState }>('/api/member', { action: 'pay' });
+          setMemberState(response.state);
+          setNotice({ text: successMessage });
+          result = response;
+        } catch (error) {
+          setNotice({ text: error instanceof Error ? error.message : 'No se pudo registrar el pago.', error: true });
+        } finally {
+          setBusy(false);
+        }
+      } else {
+        result = await act('pay', { memberId: member.id, method: 'online_demo' }, successMessage);
+      }
       if (result && mode === 'subscription') setSimulatedAutopay((members) => [...members, member.id]);
       return;
     }
     setBusy(true);
     setNotice(null);
     try {
-      const result = await request<{ url?: string; ok?: boolean }>('/api/checkout', { memberId: member.id, mode });
+      const result = await request<{ url?: string; ok?: boolean }>('/api/checkout', { memberId: member.id, mode, memberPortal });
       if (result.url) {
         window.location.assign(result.url);
         return;
       }
       if (result.ok && mode === 'cancel') {
-        await load();
+        await load(memberPortal ? 'member' : 'staff');
         setNotice({ text: 'Se detuvieron los próximos cobros.' });
       }
     } catch (error) {
@@ -343,7 +474,7 @@ export default function Home() {
       <dl className="detail-list">
         <div><dt>Estado</dt><dd><StatusPill status={member.status} /></dd></div>
         <div><dt>Huella simulada</dt><dd>{isMemberEnrolled ? 'Registrada' : 'Sin registrar'}</dd></div>
-        <div><dt>Vigente hasta</dt><dd>{dateText(member.paidThrough)}</dd></div>
+        <div><dt>Vigente hasta</dt><dd>{paidDateText(member)}</dd></div>
       </dl>
       {member.status === 'pending' && <button className="button button-primary" disabled={busy} onClick={() => act('approve', { memberId: member.id }, 'Solicitud aprobada.')}><Check size={16} /> Aprobar solicitud</button>}
       {member.status !== 'pending' && !member.enrolled && <button className="button button-primary" disabled={busy} onClick={() => act('enroll', { memberId: member.id }, 'Huella simulada registrada.')}><Fingerprint size={17} /> Registrar huella simulada</button>}
@@ -353,7 +484,7 @@ export default function Home() {
           <button className="button button-primary" disabled={busy} onClick={() => act('pay', { memberId: member.id, method }, 'Pago registrado.')}><Plus size={16} /> Registrar pago</button>
         </div>
       )}
-      {member.status !== 'pending' && <button className="text-button copy-link" onClick={copyLink}><Link2 size={16} /> Copiar enlace del socio</button>}
+      {member.status !== 'pending' && <button className="text-button copy-link" onClick={copyLink} disabled={busy}><Link2 size={16} /> Copiar enlace del socio</button>}
     </section>
   );
 
@@ -371,7 +502,7 @@ export default function Home() {
               <tr key={candidate.id} className={candidate.id === member?.id ? 'is-selected' : ''}>
                 <td><button className="person-button" aria-pressed={candidate.id === member?.id} onClick={() => chooseMember(candidate.id)}><span className="avatar" aria-hidden>{initials(candidate.name)}</span><span><strong>{candidate.name}</strong><small>{candidate.email}</small></span></button></td>
                 <td><StatusPill status={candidate.status} /></td>
-                <td className="table-date">{dateText(candidate.paidThrough)}</td>
+                <td className="table-date">{paidDateText(candidate)}</td>
                 <td><button className="icon-button table-arrow" onClick={() => chooseMember(candidate.id)} aria-label={`Ver ficha de ${candidate.name}`}><ArrowUpRight size={17} /></button></td>
               </tr>
             ))}
@@ -383,40 +514,55 @@ export default function Home() {
   );
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className={staffWorkspace ? 'app-shell' : 'app-shell public-shell'}>
+      {staffWorkspace && <aside className="sidebar">
         <div className="brand"><span className="brand-mark"><Zap size={23} fill="currentColor" strokeWidth={1.7} /></span><div><strong>FUERZA NORTE</strong><small>MATAMOROS, TAM.</small></div></div>
         <nav aria-label="Navegación del gimnasio" className="sidebar-nav">
-          {sections.map(({ id, label, icon: Icon }) => (
-            <button key={id} className={view === 'staff' && section === id ? 'active' : ''} aria-current={view === 'staff' && section === id ? 'page' : undefined} aria-label={label} onClick={() => { if (view !== 'staff') changeView('staff'); setSection(id); }} title={label}><Icon size={18} strokeWidth={1.8} /><span>{label}</span></button>
-          ))}
+          {visibleSections.map(({ id, label, icon: Icon }) => {
+            const current = view === 'staff' && (section === id || (section === 'import' && id === 'members'));
+            return <button key={id} className={current ? 'active' : ''} aria-current={current ? 'page' : undefined} aria-label={label} onClick={() => { if (view !== 'staff') changeView('staff'); setSection(id); }} title={label}><Icon size={18} strokeWidth={1.8} /><span>{label}</span></button>;
+          })}
         </nav>
         <div className="sidebar-footer">
-          <div className="sidebar-demo"><i /> Entorno de demostración</div>
-          <button onClick={() => setDialog('reset')} disabled={!state || busy} title="Reiniciar demo"><RotateCcw size={16} /> Reiniciar demo</button>
+          <div className="staff-identity"><strong>{staff.name}</strong><small>{admin ? 'Administración' : 'Recepción'}</small></div>
+          <button onClick={logout} disabled={busy} title="Cerrar sesión" aria-label="Cerrar sesión"><LogOut size={16} /> Cerrar sesión</button>
         </div>
-      </aside>
+      </aside>}
       <div className="workspace">
         <header className="topbar">
-          <div className="topbar-current"><span>Fuerza Norte</span><span className="topbar-divider">/</span><strong>{view === 'portal' ? 'Portal del socio' : 'Sucursal Matamoros'}</strong></div>
+          <div className="topbar-current">
+            {staffWorkspace ? <><span>Fuerza Norte</span><span className="topbar-divider">/</span><strong>{view === 'portal' ? 'Portal del socio' : 'Sucursal Matamoros'}</strong></> : <strong>Fuerza Norte</strong>}
+          </div>
           <div className="view-toggle" aria-label="Cambiar vista">
-            <button className={view === 'staff' ? 'is-current' : ''} aria-pressed={view === 'staff'} onClick={() => changeView('staff')}><LayoutDashboard size={15} /> Recepción</button>
+            <button className={view === 'staff' ? 'is-current' : ''} aria-pressed={view === 'staff'} onClick={() => changeView('staff')}><LayoutDashboard size={15} /> {staff ? 'Recepción' : 'Personal'}</button>
             <button className={view === 'portal' ? 'is-current' : ''} aria-pressed={view === 'portal'} onClick={() => changeView('portal')}><UserRound size={15} /> Portal del socio</button>
           </div>
         </header>
         <main>
-          {!state && (
-            <div className="card initial-status" role="status">
-              {loadError ? <><CircleAlert size={24} /><p>{loadError}</p><button className="button button-primary" onClick={load}>Volver a intentar</button></> : <><LoaderCircle className="spin" size={25} /><p>Cargando el gimnasio…</p></>}
+          {staff === null && view === 'staff' && (
+            <div className="login-layout">
+              {loadError && <p className="form-error" role="alert">{loadError}</p>}
+              <StaffLogin onLogin={onLogin} />
             </div>
           )}
-          {state && view === 'staff' && (
+          {!state && (staff === undefined || view === 'portal' || staff) && (
+            <div className="card initial-status" role="status">
+              {loadError ? <><CircleAlert size={24} /><p>{loadError}</p><button className="button button-primary" onClick={() => void load(memberPortal ? 'member' : 'staff')}>Volver a intentar</button></> : <><LoaderCircle className="spin" size={25} /><p>Cargando el gimnasio…</p></>}
+            </div>
+          )}
+          {state && staff && view === 'staff' && (
             <>
               <div className="page-heading">
                 <div><div className="page-date"><CalendarDays size={15} /> {longDateFormat.format(new Date(state.now))}</div>
-                  <h1>{section === 'overview' ? 'Panel de recepción' : sections.find((item) => item.id === section)?.label}</h1>
+                  <h1>{section === 'overview' ? 'Panel de recepción' : section === 'import' ? 'Importar socios' : sections.find((item) => item.id === section)?.label}</h1>
                 </div>
-                {(section === 'overview' || section === 'members') && <button className="button button-primary" onClick={() => setDialog('signup')}><Plus size={18} /> Nuevo socio</button>}
+                {(section === 'overview' || section === 'members') && (
+                  <div className="heading-actions">
+                    {section === 'members' && <button className="button button-secondary" onClick={() => setSection('import')}><FileUp size={16} /> Importar CSV</button>}
+                    <button className="button button-primary" onClick={() => setDialog('signup')}><Plus size={18} /> Nuevo socio</button>
+                  </div>
+                )}
+                {section === 'import' && <button className="button button-secondary" onClick={() => setSection('members')}>Volver a socios</button>}
               </div>
               {section === 'overview' && (
                 <dl className="stats">
@@ -428,6 +574,7 @@ export default function Home() {
               {(section === 'overview' || section === 'members') && (
                 <div className="dashboard-grid workbench">{memberTable}<aside className="inspector" aria-label="Acceso y ficha del socio">{doorCard}{memberCard}</aside></div>
               )}
+              {section === 'import' && <MemberImport onImported={() => load('staff')} />}
               {section === 'payments' && (
                 <div className="dashboard-grid">
                   <section className="card table-card">
@@ -452,16 +599,24 @@ export default function Home() {
                   <section className="card simple-card"><div className="card-heading"><h2>Nuevo pase de día</h2><strong>{money(state.dayPassPrice)} MXN</strong></div><form className="stack" onSubmit={submitPass}><label>Nombre del visitante<input required maxLength={100} value={passName} onChange={(event) => setPassName(event.target.value)} placeholder="Nombre y apellidos" /></label><label>Método de pago<PaymentMethod value={passMethod} onChange={setPassMethod} /></label><button className="button button-primary" disabled={busy} type="submit"><Plus size={16} /> Registrar pase</button></form></section>
                 </div>
               )}
-              {section === 'settings' && (
-                <section className="card simple-card settings-card">
-                  <h2>Facturación de membresías</h2>
-                  <form className="stack" onSubmit={(event) => { event.preventDefault(); void act('settings', { billing, fixedDay }, 'Configuración guardada.'); }}>
-                    <label>Fecha de renovación<select value={billing} onChange={(event) => setBilling(event.target.value as 'rolling' | 'fixed')}><option value="rolling">Según la fecha de alta</option><option value="fixed">Día fijo de cada mes</option></select></label>
-                    {billing === 'fixed' && <label>Día de cobro<input required type="number" min={1} max={28} value={fixedDay} onChange={(event) => setFixedDay(Number(event.target.value))} /></label>}
-                    <div className="settings-price"><span>Mensualidad</span><strong>{money(state.settings.price)} MXN</strong></div>
-                    <button className="button button-primary" type="submit" disabled={busy}><Check size={16} /> Guardar cambios</button>
-                  </form>
-                </section>
+              {section === 'settings' && admin && (
+                <div className="content-column">
+                  <StaffAccounts />
+                  <section className="card simple-card settings-card">
+                    <h2>Facturación de membresías</h2>
+                    <form className="stack" onSubmit={(event) => { event.preventDefault(); void act('settings', { billing, fixedDay }, 'Configuración guardada.'); }}>
+                      <label>Fecha de renovación<select value={billing} onChange={(event) => setBilling(event.target.value as 'rolling' | 'fixed')}><option value="rolling">Según la fecha de alta</option><option value="fixed">Día fijo de cada mes</option></select></label>
+                      {billing === 'fixed' && <label>Día de cobro<input required type="number" min={1} max={28} value={fixedDay} onChange={(event) => setFixedDay(Number(event.target.value))} /></label>}
+                      <div className="settings-price"><span>Mensualidad</span><strong>{money(state.settings.price)} MXN</strong></div>
+                      <button className="button button-primary" type="submit" disabled={busy}><Check size={16} /> Guardar cambios</button>
+                    </form>
+                  </section>
+                  <section className="card simple-card settings-card">
+                    <h2>Datos de demostración</h2>
+                    <p>Restablece los socios, pagos y reloj de prueba. Las cuentas del personal se conservan.</p>
+                    <button className="button button-secondary reset-button" onClick={() => setDialog('reset')} disabled={busy}><RotateCcw size={16} /> Reiniciar demo</button>
+                  </section>
+                </div>
               )}
             </>
           )}
@@ -470,9 +625,12 @@ export default function Home() {
               <div className="page-heading"><div><h1>Mi membresía</h1><p>Consulta tu vigencia y paga tu próxima mensualidad.</p></div></div>
               <div className="portal-grid">
                 <section className="card simple-card portal-membership">
-                  <div className="portal-controls">{memberSelector}<button className="icon-button" type="button" onClick={load} aria-label="Actualizar membresía" title="Actualizar membresía"><RotateCcw size={16} /></button></div>
+                  {member ? <div className="portal-controls">
+                    {memberPortal ? <div className="portal-name"><h2>{member.name}</h2></div> : memberSelector}
+                    <button className="icon-button" type="button" onClick={() => void load(memberPortal ? 'member' : 'staff')} aria-label="Actualizar membresía" title="Actualizar membresía"><RotateCcw size={16} /></button>
+                  </div> : <p>Abre el enlace que te dio recepción para consultar tu membresía.</p>}
                   {member && <><div className="portal-plan"><span>Plan mensual</span><strong>{money(state.settings.price)} <small>MXN / mes</small></strong></div>
-                    <dl className="detail-list"><div><dt>Membresía</dt><dd><StatusPill status={member.status} /></dd></div><div><dt>Vigente hasta</dt><dd>{dateText(member.paidThrough)}</dd></div>
+                    <dl className="detail-list"><div><dt>Membresía</dt><dd><StatusPill status={member.status} /></dd></div><div><dt>Vigente hasta</dt><dd>{paidDateText(member)}</dd></div>
                     {autopay && <div><dt>Cobro automático</dt><dd>{state.stripeEnabled ? 'Activo' : 'Simulado'}</dd></div>}</dl>
                     {member.status === 'pending' ? <div className="inline-note"><Clock3 size={18} /> Recepción revisará tu solicitud.</div> : !member.enrolled ? <div className="inline-note"><Fingerprint size={18} /> Completa el registro de tu huella en recepción.</div> : <div className="stack">
                       <p className="inline-note"><CreditCard size={18} />{state.stripeEnabled ? 'Stripe en modo de prueba.' : 'Pagos simulados para la demostración.'}</p>

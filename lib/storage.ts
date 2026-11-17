@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { resolve } from 'node:path';
 import { Pool } from 'pg';
+import { staffSchema } from './staff-schema';
 
 export interface DatabaseSession {
   query<Row>(statement: string, parameters?: unknown[]): Promise<Row[]>;
@@ -84,6 +85,16 @@ const schema = `
     FOREIGN KEY (gym_id, pass_id) REFERENCES demo_passes(gym_id, id) ON DELETE CASCADE,
     CHECK ((member_id IS NULL) <> (pass_id IS NULL))
   );
+
+  CREATE TABLE IF NOT EXISTS demo_member_links (
+    token_hash text PRIMARY KEY,
+    gym_id text NOT NULL,
+    member_id uuid NOT NULL,
+    expires_at timestamptz NOT NULL,
+    FOREIGN KEY (gym_id, member_id) REFERENCES demo_members(gym_id, id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS demo_member_links_expiry_idx ON demo_member_links (expires_at);
 `;
 
 function hostedDatabase(connectionString: string): Database {
@@ -157,6 +168,7 @@ async function initializeDatabase(): Promise<Database> {
         await session.query('SELECT pg_advisory_xact_lock($1)', [968141]);
       }
       await session.exec(schema);
+      await session.exec(staffSchema);
     });
   } catch (error) {
     await database.close().catch(() => {});

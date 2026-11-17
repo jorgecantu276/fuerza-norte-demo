@@ -3,7 +3,10 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import Stripe from 'stripe';
 
-const base = process.env.GYM_TEST_URL ?? 'http://127.0.0.1:3000';
+import { fixtureOrigin, staffLogin } from './fixtures.mjs';
+
+const base = fixtureOrigin();
+let cookie;
 const endpoint = new URL('/api/demo', base);
 const webhook = new URL('/api/stripe/webhook', base);
 const webhookSecret = process.env.GYM_TEST_STRIPE_WEBHOOK_SECRET ?? 'whsec_local_integration_fixture';
@@ -12,7 +15,7 @@ const stripe = new Stripe('sk_test_local_integration_fixture');
 async function action(action, fields) {
   const response = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', cookie },
     body: JSON.stringify({ action, ...fields }),
   });
   const data = await response.json();
@@ -21,7 +24,7 @@ async function action(action, fields) {
 }
 
 async function readState() {
-  const response = await fetch(endpoint, { cache: 'no-store' });
+  const response = await fetch(endpoint, { cache: 'no-store', headers: { cookie } });
   assert.ok(response.ok);
   return response.json();
 }
@@ -43,6 +46,7 @@ function sendEvent(event, secret = webhookSecret) {
 }
 
 test('Stripe Sandbox reconciles signed MXN payments exactly once', async () => {
+  ({ cookie } = await staffLogin(base));
   const email = `stripe-fixture-${randomUUID()}@example.test`;
   const signup = await action('signup', { name: 'Socio de prueba Stripe', email });
   const memberId = signup.members.find((member) => member.email === email).id;
