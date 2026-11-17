@@ -1,0 +1,96 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { DemoError } from './domain';
+import { shiftDays } from './domain-calendar';
+import { transact, type DatabaseSession } from './storage';
+
+const gym = 'matamoros-demo';
+const branch = 'matamoros-centro';
+const scope = [gym, branch];
+const codeDurationMs = 90_000;
+const memberIdFormat = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const codeFormat = /^FNQR1:[A-Za-z0-9_-]{32}$/;
+
+type CheckInMember = { id: string; name: string; approved: boolean; enrolled: boolean; paid_through: string | Date | null };
+
+function digest(code: string) {
+  return createHash('sha256').update(code).digest('hex');
+}
+
+async function currentGymTime(db: DatabaseSession) {
+  // Serialize with membership writes so a QR scan sees the same eligibility as a concurrent renewal or reset.
+  const [row] = await db.query<{ clock_days: number }>(
+    'SELECT clock_days FROM demo_gyms WHERE id = $1 FOR UPDATE', [gym],
+  );
+  return shiftDays(new Date(), row?.clock_days ?? 0);
+}
+
+function checkEligibility(member: CheckInMember, now: Date) {
+  if (!member.approved || !member.enrolled) return 'Completa el registro con recepción.';
+  return member.paid_through && new Date(member.paid_through) > now ? null : 'La membresía no está vigente.';
+}
+
+export async function issueCheckInCode(memberId: string) {
+  if (!memberIdFormat.test(memberId)) throw new DemoError('No encontramos a este socio.', 404);
+  return transact(async (db) => {
+    const now = await currentGymTime(db);
+    const [member] = await db.query<CheckInMember>(
+      'SELECT id, name, approved, enrolled, paid_through FROM demo_members WHERE gym_id = $1 AND branch_id = $2 AND id = $3',
+      [...scope, memberId],
+    );
+    if (!member) throw new DemoError('No encontramos a este socio.', 404);
+    const reason = checkEligibility(member, now);
+    if (reason) throw new DemoError(reason, 409);
+
+    const code = 'FNQR1:' + randomBytes(24).toString('base64url');
+    const expiresAt = new Date(Date.now() + codeDurationMs).toISOString();
+    await db.query(
+      'DELETE FROM demo_check_in_codes WHERE gym_id = $1 AND branch_id = $2 AND (member_id = $3 OR expires_at <= CURRENT_TIMESTAMP)',
+      [...scope, memberId],
+    );
+    await db.query(
+      'INSERT INTO demo_check_in_codes (token_hash, gym_id, branch_id, member_id, expires_at) VALUES ($1,$2,$3,$4,$5)',
+      [digest(code), ...scope, memberId, expiresAt],
+    );
+    return { code, expiresAt };
+  });
+}
+
+export async function redeemCheckInCode(input: unknown, staffId: string) {
+  const code = typeof input === 'string' && input.length <= 128 ? input.trim() : '';
+  if (!codeFormat.test(code)) return { allowed: false, message: 'El código QR no es válido.' };
+
+  return transact(async (db) => {
+    const now = await currentGymTime(db);
+    const [record] = await db.query<{ member_id: string }>(
+      'DELETE FROM demo_check_in_codes WHERE gym_id = $1 AND branch_id = $2 AND token_hash = $3 '
+      + 'AND expires_at > CURRENT_TIMESTAMP RETURNING member_id',
+      [...scope, digest(code)],
+    );
+    if (!record) return { allowed: false, message: 'El código QR venció o ya se usó.' };
+    const [member] = await db.query<CheckInMember>(
+      'SELECT id, name, approved, enrolled, paid_through FROM demo_members WHERE gym_id = $1 AND branch_id = $2 AND id = $3',
+      [...scope, record.member_id],
+    );
+    if (!member) return { allowed: false, message: 'No encontramos a este socio.' };
+    const reason = checkEligibility(member, now);
+    if (reason) return { allowed: false, message: reason, memberName: member.name };
+
+    await db.query(
+      'INSERT INTO demo_check_ins (id, gym_id, branch_id, member_id, staff_id, checked_in_at) VALUES ($1,$2,$3,$4,$5,$6)',
+      [randomUUID(), ...scope, member.id, staffId, now.toISOString()],
+    );
+    return { allowed: true, message: 'Entrada registrada', memberName: member.name };
+  });
+}
+
+export async function recentCheckIns() {
+  const records = await transact((db) => db.query<{ id: string; member_name: string; checked_in_at: string | Date }>(
+    'SELECT c.id, m.name AS member_name, c.checked_in_at FROM demo_check_ins c '
+    + 'JOIN demo_members m ON m.gym_id = c.gym_id AND m.id = c.member_id '
+    + 'WHERE c.gym_id = $1 AND c.branch_id = $2 ORDER BY c.checked_in_at DESC LIMIT 15',
+    scope,
+  ));
+  return { items: records.map((record) => ({
+    id: record.id, memberName: record.member_name, checkedInAt: new Date(record.checked_in_at).toISOString(),
+  })) };
+}

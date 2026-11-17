@@ -15,12 +15,16 @@ const revision = '2c4055b12046f11709e9df2c122e59ffbdc2f900';
 const sources = [
   'app/page.tsx',
   'app/staff-panels.tsx',
+  'app/pilot-panels.tsx',
   'app/layout.tsx',
   'app/api/checkout/route.ts',
   'app/api/stripe/webhook/route.ts',
   'lib/domain.ts',
   'lib/member-import.ts',
   'lib/staff-auth.ts',
+  'lib/frontdesk-ops.ts',
+  'lib/check-in.ts',
+  'lib/pilot-payments.ts',
 ];
 const attributes = new Set(['aria-label', 'placeholder', 'title', 'alt']);
 const corpus = new Map();

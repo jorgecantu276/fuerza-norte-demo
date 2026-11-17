@@ -1,12 +1,13 @@
 'use client';
 
 import {
-  Activity, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown,
+  Activity, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, MessageCircle,
   CircleAlert, Clock3, CreditCard, FileUp, Fingerprint, LayoutDashboard, Link2, LoaderCircle,
-  LockKeyhole, LogOut, Plus, RotateCcw, Search, Settings, Ticket, UserRound, UsersRound, Wifi, WifiOff, X, Zap,
+  LockKeyhole, LogOut, Plus, RotateCcw, Search, Settings, Ticket, UserRound, UsersRound, Wallet, Wifi, WifiOff, X, Zap,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { MemberImport, request, RequestError, StaffAccounts, StaffLogin, type Staff } from './staff-panels';
+import { CashClosing, MemberQr, PaymentInbox, RenewalQueue, StaffQrCheckIn } from './pilot-panels';
 
 type Status = 'pending' | 'approved' | 'active' | 'expired';
 type Member = {
@@ -23,7 +24,7 @@ type DemoState = {
   settings: { billing: 'rolling' | 'fixed'; fixedDay: number; price: number };
   stripeEnabled: boolean; deviceOnline: boolean; dayPassPrice: number;
 };
-type Section = 'overview' | 'members' | 'import' | 'payments' | 'passes' | 'settings';
+type Section = 'overview' | 'members' | 'import' | 'payments' | 'renewals' | 'cash' | 'passes' | 'settings';
 type View = 'staff' | 'portal';
 type Scan = { allowed: boolean; message: string; memberId: string };
 type Dialog = 'signup' | 'reset' | null;
@@ -32,6 +33,8 @@ const sections = [
   { id: 'overview', label: 'Resumen', icon: LayoutDashboard },
   { id: 'members', label: 'Socios', icon: UsersRound },
   { id: 'payments', label: 'Pagos', icon: CreditCard },
+  { id: 'renewals', label: 'Cobranza', icon: MessageCircle },
+  { id: 'cash', label: 'Corte de caja', icon: Wallet },
   { id: 'passes', label: 'Pases de día', icon: Ticket },
   { id: 'settings', label: 'Configuración', icon: Settings },
 ] as const;
@@ -41,7 +44,7 @@ const statusLabels: Record<Status, string> = {
 };
 const methodLabels: Record<string, string> = {
   cash: 'Efectivo', transfer: 'Transferencia', terminal: 'Terminal',
-  online_demo: 'Pago simulado', stripe: 'Stripe', stripe_subscription: 'Stripe · recurrente',
+  online_demo: 'Pago simulado', stripe: 'Stripe', stripe_subscription: 'Stripe · recurrente', mercadopago: 'Mercado Pago',
 };
 const moneyFormat = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const dateFormat = new Intl.DateTimeFormat('es-MX', {
@@ -98,6 +101,7 @@ export default function Home() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   const [loadError, setLoadError] = useState('');
   const [simulatedAutopay, setSimulatedAutopay] = useState<string[]>([]);
+  const [mercadoPagoEnabled, setMercadoPagoEnabled] = useState<boolean | null>(null);
   const memberPortal = view === 'portal' && (publicPortal || !staff);
   const state = memberPortal ? memberState : staffState;
   const staffWorkspace = staff && !memberPortal;
@@ -170,9 +174,10 @@ export default function Home() {
       if (linkError) setNotice({ text: linkError, error: true });
       const payment = url.searchParams.get('pago') ?? url.searchParams.get('payment');
       if (payment === 'confirmando' || payment === 'success') {
-        setNotice({ text: 'Confirmando el pago con Stripe.' });
+        setNotice({ text: 'Estamos confirmando tu pago.' });
         [1500, 3200, 6000].forEach((delay) => timers.push(window.setTimeout(() => void load(source), delay)));
       }
+      if (payment === 'revision') setNotice({ text: 'Recepción tiene que revisar el pago antes de cambiar tu vigencia.' });
       if (payment === 'cancel' || payment === 'cancelado') setNotice({ text: 'Saliste del proceso de pago.' });
     }
     timers.push(window.setTimeout(() => void initialize(), 0));
@@ -187,6 +192,17 @@ export default function Home() {
     const timer = window.setTimeout(() => setNotice(null), 5000);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  useEffect(() => {
+    if (view !== 'portal') return;
+    let active = true;
+    void request<{ enabled: boolean }>('/api/mercadopago/checkout').then(({ enabled }) => {
+      if (active) setMercadoPagoEnabled(enabled);
+    }).catch(() => {
+      if (active) setMercadoPagoEnabled(false);
+    });
+    return () => { active = false; };
+  }, [view]);
 
   const member = state?.members.find((candidate) => candidate.id === memberId) ??
     state?.members.find((candidate) => candidate.status === 'active') ?? state?.members[0];
@@ -372,6 +388,21 @@ export default function Home() {
     }
   }
 
+  async function mercadoPagoPayment() {
+    if (!member) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const { url } = await request<{ url: string }>('/api/mercadopago/checkout', { memberId: member.id, memberPortal });
+      const checkout = new URL(url);
+      if (checkout.protocol !== 'https:') throw new Error('El enlace de pago no es seguro.');
+      window.location.assign(checkout);
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : 'No se pudo abrir Mercado Pago.', error: true });
+      setBusy(false);
+    }
+  }
+
   async function scanMember() {
     if (!member) return;
     const response = await act('scan', { memberId: member.id });
@@ -464,6 +495,7 @@ export default function Home() {
           <button onClick={advanceToExpiry} disabled={busy || !expiryIsFuture}>Ir al vencimiento <ArrowUpRight size={13} /></button>
         </div>
       </div>
+      <StaffQrCheckIn />
     </section>
   );
 
@@ -575,6 +607,10 @@ export default function Home() {
                 <div className="dashboard-grid workbench">{memberTable}<aside className="inspector" aria-label="Acceso y ficha del socio">{doorCard}{memberCard}</aside></div>
               )}
               {section === 'import' && <MemberImport onImported={() => load('staff')} />}
+              {section === 'renewals' && (
+                <div className="dashboard-grid renewals-layout"><RenewalQueue /><PaymentInbox canResolve={admin} /></div>
+              )}
+              {section === 'cash' && <CashClosing />}
               {section === 'payments' && (
                 <div className="dashboard-grid">
                   <section className="card table-card">
@@ -632,12 +668,16 @@ export default function Home() {
                   {member && <><div className="portal-plan"><span>Plan mensual</span><strong>{money(state.settings.price)} <small>MXN / mes</small></strong></div>
                     <dl className="detail-list"><div><dt>Membresía</dt><dd><StatusPill status={member.status} /></dd></div><div><dt>Vigente hasta</dt><dd>{paidDateText(member)}</dd></div>
                     {autopay && <div><dt>Cobro automático</dt><dd>{state.stripeEnabled ? 'Activo' : 'Simulado'}</dd></div>}</dl>
-                    {member.status === 'pending' ? <div className="inline-note"><Clock3 size={18} /> Recepción revisará tu solicitud.</div> : !member.enrolled ? <div className="inline-note"><Fingerprint size={18} /> Completa el registro de tu huella en recepción.</div> : <div className="stack">
-                      <p className="inline-note"><CreditCard size={18} />{state.stripeEnabled ? 'Stripe en modo de prueba.' : 'Pagos simulados para la demostración.'}</p>
-                      <button className="button button-primary" disabled={busy} onClick={() => onlinePayment('once')}>Pagar una mensualidad <ArrowRight size={16} /></button>
-                      {!autopay && canStartAutopay && <button className="button button-secondary" disabled={busy} onClick={() => onlinePayment('subscription')}>Activar cobro automático</button>}
-                      {(autopay || state.stripeEnabled) && <button className="button button-secondary" disabled={busy} onClick={() => onlinePayment('cancel')}>Detener cobros futuros</button>}
+                    {member.status === 'pending' ? <div className="inline-note"><Clock3 size={18} /> Recepción revisará tu solicitud.</div> : !member.enrolled ? <div className="inline-note"><Fingerprint size={18} /> Completa el registro de tu huella en recepción.</div> : mercadoPagoEnabled === null ? <p role="status">Cargando formas de pago…</p> : <div className="stack">
+                      <p className="inline-note"><CreditCard size={18} />{state.stripeEnabled || mercadoPagoEnabled ? 'Pagos en modo de prueba.' : 'Pagos simulados para la demostración.'}</p>
+                      {(state.stripeEnabled || !mercadoPagoEnabled) && <>
+                        <button className="button button-primary" disabled={busy} onClick={() => onlinePayment('once')}>{mercadoPagoEnabled ? 'Pagar con Stripe' : 'Pagar una mensualidad'} <ArrowRight size={16} /></button>
+                        {!autopay && canStartAutopay && <button className="button button-secondary" disabled={busy} onClick={() => onlinePayment('subscription')}>Activar cobro automático</button>}
+                        {(autopay || state.stripeEnabled) && <button className="button button-secondary" disabled={busy} onClick={() => onlinePayment('cancel')}>Detener cobros futuros</button>}
+                      </>}
+                      {mercadoPagoEnabled && !autopay && <button className="button button-secondary" disabled={busy} onClick={() => void mercadoPagoPayment()}><Wallet size={16} /> Pagar con Mercado Pago</button>}
                     </div>}
+                    {member.status === 'active' && member.enrolled && <MemberQr key={member.id} memberId={member.id} memberPortal={memberPortal} />}
                   </>}
                 </section>
                 <section className="card simple-card">

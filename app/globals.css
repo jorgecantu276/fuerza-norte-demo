@@ -227,6 +227,56 @@ dd { font-size: 12px; font-weight: 650; text-align: right; }
 .csv-confirm { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; }
 .csv-confirm p { font-size: 13px; }
 .portal-name { align-self: center; overflow-wrap: anywhere; }
+.pilot-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 9px 12px; padding: 1px 15px 12px; }
+.pilot-toolbar label { flex: 0 1 190px; }
+.pilot-toolbar p { font-size: 12px; }
+.pilot-table td { vertical-align: top; height: auto; min-height: 50px; padding-block: 11px; }
+.pilot-table td > small { display: block; color: var(--muted); margin-top: 4px; font-size: 11px; overflow-wrap: anywhere; }
+.pilot-table td > .pilot-contact { margin: 0 0 7px; }
+.pilot-table .status { white-space: normal; }
+.pilot-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pilot-row-actions .button { text-decoration: none; }
+.pilot-phone { display: grid; gap: 6px; min-width: 130px; max-width: 220px; }
+.pilot-phone input { min-height: 34px; }
+.pilot-inbox .pilot-check { display: flex; align-items: center; gap: 7px; margin-top: 13px; }
+.pilot-inbox .pilot-check input { width: 15px; min-width: 15px; min-height: 15px; margin: 0; accent-color: var(--accent); }
+.pilot-empty { margin-block: 14px 4px; }
+.pilot-issues { list-style: none; padding: 0; margin: 12px 0 0; }
+.pilot-issues li { display: grid; gap: 5px; border-top: 1px solid var(--line); padding: 11px 0; }
+.pilot-issues li:last-child { padding-bottom: 0; }
+.pilot-issues p { font-size: 12px; }
+.pilot-issues .text-button { justify-self: start; }
+.pilot-issue-title { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.pilot-issue-title svg { color: #936418; }
+.pilot-issue-title > span { margin-left: auto; font-variant-numeric: tabular-nums; }
+.cash-layout { grid-template-columns: minmax(220px, .67fr) minmax(0, 1fr); }
+.cash-layout .stack { margin-top: 14px; }
+.cash-expected { border-top: 1px solid var(--line); }
+.cash-expected dt, .cash-expected dd { font-weight: 750; color: var(--ink); }
+.pilot-totals dd { font-variant-numeric: tabular-nums; }
+.member-qr { display: grid; gap: 8px; margin-top: 15px; padding-top: 15px; border-top: 1px solid var(--line); }
+.member-qr h3 { margin: 0; font-size: 15px; }
+.member-qr p, .member-qr-pass p { font-size: 12px; }
+.member-qr-pass { display: grid; justify-items: center; gap: 8px; margin-top: 5px; }
+.member-qr-pass img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.member-qr-pass p { display: flex; align-items: center; gap: 5px; }
+.member-qr-code { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 7px; }
+.member-qr-code .icon-button { width: 37px; height: 37px; }
+.member-qr-code input { font-family: monospace; font-size: 12px; }
+.staff-qr { margin-top: 12px; padding-top: 10px; border-top: 1px solid #555146; }
+.staff-qr summary { display: flex; align-items: center; gap: 6px; color: #f2eadc; cursor: pointer; font-size: 12px; font-weight: 700; list-style: none; }
+.staff-qr summary::-webkit-details-marker { display: none; }
+.staff-qr summary::after { margin-left: auto; content: '+'; }
+.staff-qr[open] summary::after { content: '−'; }
+.staff-qr summary:focus-visible, .staff-qr input:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.staff-qr .stack { margin-top: 11px; gap: 7px; }
+.staff-qr label, .staff-qr p { color: #e0d9cc; }
+.staff-qr p { font-size: 11px; }
+.staff-qr input { color: #f8f5eb; border-color: #625c51; background: #3b3933; font-family: monospace; }
+.staff-qr-history { display: grid; gap: 5px; margin-top: 12px; font-size: 11px; color: #e0d9cc; }
+.staff-qr-history ul { list-style: none; padding: 0; margin: 0; }
+.staff-qr-history li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 5px 0; border-top: 1px solid #555146; }
+.staff-qr-history time { white-space: nowrap; }
 
 @media (max-width: 1100px) {
   .app-shell { grid-template-columns: 62px minmax(0, 1fr); }
@@ -292,9 +342,11 @@ dd { font-size: 12px; font-weight: 650; text-align: right; }
   .person-button { gap: 6px; }
   .person-button .avatar { width: 27px; height: 27px; font-size: 9px; }
 }
-@media (max-width: 360px) {
+@media (max-width: 420px) {
   .sidebar { grid-template-columns: 34px 1fr 29px; }
   .brand > div { display: none; }
+}
+@media (max-width: 360px) {
   .workbench .avatar { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

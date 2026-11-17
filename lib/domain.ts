@@ -240,11 +240,12 @@ async function scan(db: DatabaseSession, member: Member, now: Date) {
 
 async function addPayment(db: DatabaseSession, payment: {
   memberId?: string; passId?: string; providerReference?: string; amount: number;
-  method: DeskMethod | 'stripe'; now: Date; applied?: boolean;
+  method: DeskMethod | 'stripe' | 'mercadopago'; now: Date; applied?: boolean;
 }) {
   await db.query(`
-    INSERT INTO demo_payments (gym_id, branch_id, id, member_id, pass_id, provider_reference, amount, method, created_at, applied)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    INSERT INTO demo_payments (gym_id, branch_id, id, member_id, pass_id, provider_reference, amount, method, created_at, applied, cash_shift_id)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+      (SELECT id FROM demo_cash_shifts WHERE gym_id = $1 AND branch_id = $2 AND closed_at IS NULL))`,
   [gym, branch, randomUUID(), payment.memberId ?? null, payment.passId ?? null, payment.providerReference ?? null,
     payment.amount, payment.method, payment.now.toISOString(), payment.applied ?? true]);
 }
@@ -322,6 +323,7 @@ async function runAction(context: ActionContext, body: Record<string, unknown>) 
     case 'reset':
       await db.query('DELETE FROM demo_members WHERE gym_id = $1', [gym]);
       await db.query('DELETE FROM demo_passes WHERE gym_id = $1', [gym]);
+      await db.query('DELETE FROM demo_cash_shifts WHERE gym_id = $1', [gym]);
       await db.query("UPDATE demo_gyms SET clock_days = 0, billing = 'rolling', fixed_day = 1 WHERE id = $1", [gym]);
       await db.query('UPDATE demo_branches SET device_online = true WHERE gym_id = $1 AND id = $2', [gym, branch]);
       await seed(db);
@@ -475,6 +477,7 @@ export async function recordProviderPayment(payment: {
   memberId: string;
   providerReference: string;
   amount: number;
+  provider?: 'stripe' | 'mercadopago';
   paidThrough?: string;
   expectedPaidThrough?: string | null;
 }): Promise<ProviderPaymentResult> {
@@ -506,7 +509,12 @@ export async function recordProviderPayment(payment: {
     const expectedMatches = payment.expectedPaidThrough === undefined || payment.expectedPaidThrough === current;
     const newer = expiry > context.now && (current === null || expiry > new Date(current));
     const applied = expectedMatches && newer;
-    await addPayment(db, { ...payment, memberId, method: 'stripe', now: context.now, applied });
+    await addPayment(db, { ...payment, memberId, method: payment.provider ?? 'stripe', now: context.now, applied });
+    if (payment.providerReference.startsWith('stripe:invoice:')) {
+      const invoiceId = payment.providerReference.slice('stripe:invoice:'.length);
+      await db.query('UPDATE demo_payment_issues SET resolved = true WHERE gym_id = $1 AND id = $2',
+        [gym, 'stripe:failed:' + invoiceId]);
+    }
     if (applied) await updatePaidThrough(db, memberId, expiry, anchor);
     return { duplicate: false, applied };
   });

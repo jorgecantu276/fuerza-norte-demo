@@ -32,9 +32,13 @@ export function localDay(date: Date): number {
   return localParts(date).day;
 }
 
-export function paidThroughDate(expiry: Date): string {
-  const { year, month, day } = localParts(new Date(expiry.getTime() - 1));
+export function calendarDate(date: Date): string {
+  const { year, month, day } = localParts(date);
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function paidThroughDate(expiry: Date): string {
+  return calendarDate(new Date(expiry.getTime() - 1));
 }
 
 export function expirationAfterPaidThroughDate(value: string): Date | null {

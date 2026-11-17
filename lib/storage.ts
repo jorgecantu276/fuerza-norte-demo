@@ -2,6 +2,9 @@ import { PGlite } from '@electric-sql/pglite';
 import { resolve } from 'node:path';
 import { Pool } from 'pg';
 import { staffSchema } from './staff-schema';
+import { checkInSchema } from './check-in-schema';
+import { opsSchema } from './ops-schema';
+import { paymentSchema } from './payment-schema';
 
 export interface DatabaseSession {
   query<Row>(statement: string, parameters?: unknown[]): Promise<Row[]>;
@@ -169,6 +172,9 @@ async function initializeDatabase(): Promise<Database> {
       }
       await session.exec(schema);
       await session.exec(staffSchema);
+      await session.exec(checkInSchema);
+      await session.exec(opsSchema);
+      await session.exec(paymentSchema);
     });
   } catch (error) {
     await database.close().catch(() => {});
