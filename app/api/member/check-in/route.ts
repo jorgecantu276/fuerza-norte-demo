@@ -2,6 +2,7 @@ import { issueCheckInCode } from '../../../../lib/check-in';
 import { getMemberAccess } from '../../../../lib/member-access';
 import { memberApiError, memberRequestBody, privateJson } from '../../../../lib/member-api';
 import { getStaff } from '../../../../lib/staff-auth';
+import { findBranchForMember, requireBranchStaff } from '../../../../lib/branch-access';
 
 export const runtime = 'nodejs';
 
@@ -15,7 +16,9 @@ export async function POST(request: Request) {
       if (!owner) return privateJson({ error: 'Abre el enlace que te envió recepción.' }, 401);
       if (owner !== memberId) return privateJson({ error: 'El enlace corresponde a otro socio.' }, 403);
     }
-    return privateJson(await issueCheckInCode(memberId));
+    const branchId = staff ? (await requireBranchStaff(request, staff)).branchId : await findBranchForMember(memberId);
+    if (!branchId) return privateJson({ error: 'No encontramos a este socio.' }, 404);
+    return privateJson(await issueCheckInCode(memberId, branchId));
   } catch (error) {
     return memberApiError(error);
   }

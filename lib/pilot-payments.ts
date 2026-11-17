@@ -2,6 +2,8 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DemoError, recordProviderPayment } from './domain';
 import { transact } from './storage';
 
+import { defaultBranchId } from './branch-schema';
+
 const gym = 'matamoros-demo';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const paymentIdFormat = /^\d{1,24}$/;
@@ -243,35 +245,35 @@ export async function recordPaymentIssue(issue: {
   });
 }
 
-export async function getPaymentIssues() {
+export async function getPaymentIssues(branchId = defaultBranchId) {
   return transact((db) => db.query<{
     id: string; kind: IssueKind; memberName: string; amount: number; createdAt: Date | string; detail: string; resolved: boolean;
   }>(
     'SELECT i.id,i.kind,m.name AS "memberName",i.amount,i.created_at AS "createdAt",i.detail,i.resolved '
-    + 'FROM demo_payment_issues i JOIN demo_members m ON m.gym_id = i.gym_id AND m.id = i.member_id WHERE i.gym_id = $1 '
+    + 'FROM demo_payment_issues i JOIN demo_members m ON m.gym_id = i.gym_id AND m.id = i.member_id WHERE i.gym_id = $1 AND m.branch_id = $2 '
     + 'UNION ALL '
     + 'SELECT \'unapplied:\' || p.id,\'unapplied\',m.name,p.amount,p.created_at,'
     + '\'El cobro se registró sin ampliar la vigencia. Revisa el periodo o si ya se cobró por otro medio.\',r.payment_id IS NOT NULL '
     + 'FROM demo_payments p JOIN demo_members m ON m.gym_id = p.gym_id AND m.id = p.member_id '
     + 'LEFT JOIN demo_payment_issue_reviews r ON r.gym_id = p.gym_id AND r.payment_id = p.id '
-    + 'WHERE p.gym_id = $1 AND NOT p.applied ORDER BY "createdAt" DESC LIMIT 200', [gym],
+    + 'WHERE p.gym_id = $1 AND p.branch_id = $2 AND NOT p.applied ORDER BY "createdAt" DESC LIMIT 200', [gym, branchId],
   ));
 }
 
-export async function resolvePaymentIssue(id: string) {
+export async function resolvePaymentIssue(id: string, branchId = defaultBranchId) {
   return transact(async (db) => {
     if (id.startsWith('unapplied:')) {
       const paymentId = id.slice('unapplied:'.length);
       if (!uuid.test(paymentId)) return false;
       const rows = await db.query<{ payment_id: string }>(
         'INSERT INTO demo_payment_issue_reviews (gym_id,payment_id) '
-        + 'SELECT gym_id,id FROM demo_payments WHERE gym_id = $1 AND id = $2 AND NOT applied '
+        + 'SELECT gym_id,id FROM demo_payments WHERE gym_id = $1 AND id = $2 AND branch_id = $3 AND NOT applied '
         + 'ON CONFLICT (gym_id,payment_id) DO UPDATE SET payment_id = EXCLUDED.payment_id RETURNING payment_id',
-        [gym, paymentId],
+        [gym, paymentId, branchId],
       );
       return rows.length > 0;
     }
-    const rows = await db.query('UPDATE demo_payment_issues SET resolved = true WHERE gym_id = $1 AND id = $2 RETURNING id', [gym, id]);
+    const rows = await db.query('UPDATE demo_payment_issues i SET resolved = true WHERE i.gym_id = $1 AND i.id = $2 AND EXISTS (SELECT 1 FROM demo_members m WHERE m.gym_id = i.gym_id AND m.id = i.member_id AND m.branch_id = $3) RETURNING i.id', [gym, id, branchId]);
     return rows.length > 0;
   });
 }

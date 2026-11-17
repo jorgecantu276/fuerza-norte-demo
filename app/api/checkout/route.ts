@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
+import { requireBranchStaff } from '../../../lib/branch-access';
 import { DemoError, getMemberPortalState } from '../../../lib/domain';
 import { getMemberAccess } from '../../../lib/member-access';
 import { memberRequestBody } from '../../../lib/member-api';
@@ -39,7 +40,8 @@ export async function POST(request: Request) {
 
     const stripe = getStripe();
     if (!stripe) return error('Configura Stripe Sandbox para usar el pago en línea.', 503);
-    const state = await getMemberPortalState(memberId);
+    const branchId = staff ? (await requireBranchStaff(request, staff)).branchId : undefined;
+    const state = await getMemberPortalState(memberId, branchId);
     const member = state.members.find((candidate) => candidate.id === memberId);
     if (!member) return error('No encontramos al socio. Vuelve a abrir su ficha.', 404);
     if (mode !== 'cancel' && (member.status === 'pending' || !member.enrolled)) {

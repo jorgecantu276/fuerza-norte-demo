@@ -1,3 +1,4 @@
+import { requireBranchStaff } from '@/lib/branch-access';
 import { DemoError, getMemberPortalState } from '@/lib/domain';
 import { getMemberAccess } from '@/lib/member-access';
 import { memberApiError, memberRequestBody, privateJson } from '@/lib/member-api';
@@ -21,7 +22,8 @@ export async function POST(request: Request) {
     }
     const config = mercadoPagoConfig();
     if (!config) return privateJson({ error: 'Mercado Pago de prueba no está configurado.' }, 503);
-    const state = await getMemberPortalState(memberId);
+    const branchId = staff ? (await requireBranchStaff(request, staff)).branchId : undefined;
+    const state = await getMemberPortalState(memberId, branchId);
     const member = state.members[0];
     if (!member || member.status === 'pending' || !member.enrolled) {
       return privateJson({ error: 'Recepción debe completar el registro de la huella antes del pago.' }, 409);

@@ -5,6 +5,10 @@ import { staffSchema } from './staff-schema';
 import { checkInSchema } from './check-in-schema';
 import { opsSchema } from './ops-schema';
 import { paymentSchema } from './payment-schema';
+import { branchSchema } from './branch-schema';
+import { classSchema } from './class-schema';
+import { whatsappSchema } from './whatsapp-schema';
+import { speiSchema } from './spei-schema';
 
 export interface DatabaseSession {
   query<Row>(statement: string, parameters?: unknown[]): Promise<Row[]>;
@@ -172,9 +176,13 @@ async function initializeDatabase(): Promise<Database> {
       }
       await session.exec(schema);
       await session.exec(staffSchema);
+      await session.exec(branchSchema);
       await session.exec(checkInSchema);
       await session.exec(opsSchema);
       await session.exec(paymentSchema);
+      await session.exec(classSchema);
+      await session.exec(whatsappSchema);
+      await session.exec(speiSchema);
     });
   } catch (error) {
     await database.close().catch(() => {});

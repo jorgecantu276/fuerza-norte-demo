@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { defaultBranchId } from './branch-schema';
 import { fixedEnd, localDay, paidThroughDate, rollingEnd, sameLocalDate, shiftDays } from './domain-calendar';
 import { normalizeMemberEmail, normalizeMemberName, parseMemberCsv, type MemberImportRow } from './member-import';
 import { transact, type DatabaseSession } from './storage';
 import { isStripeConfigured } from './stripe';
 
 const gym = 'matamoros-demo';
-const branch = 'matamoros-centro';
+
 const dayPassPrice = 12_000;
 const deskMethods = ['cash', 'transfer', 'terminal', 'online_demo'] as const;
 const memberIdFormat = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -22,6 +23,7 @@ interface GymSettings {
 }
 
 interface Member {
+  branch_id: string;
   id: string;
   name: string;
   email: string;
@@ -32,6 +34,7 @@ interface Member {
 }
 
 interface ActionContext {
+  branchId: string;
   db: DatabaseSession;
   now: Date;
   settings: GymSettings;
@@ -117,23 +120,23 @@ async function gymSettings(db: DatabaseSession, lock?: GymLock): Promise<GymSett
   return settings;
 }
 
-async function prepare(db: DatabaseSession, lock: GymLock = 'FOR UPDATE'): Promise<ActionContext> {
+async function prepare(db: DatabaseSession, lock: GymLock = 'FOR UPDATE', branchId = defaultBranchId): Promise<ActionContext> {
   let settings = await gymSettings(db, lock);
   if (!settings) {
     const [created] = await db.query<{ id: string }>(
       'INSERT INTO demo_gyms (id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id', [gym],
     );
     if (created) {
-      await db.query('INSERT INTO demo_branches (gym_id, id) VALUES ($1, $2)', [gym, branch]);
-      await seed(db);
+      await db.query('INSERT INTO demo_branches (gym_id, id) VALUES ($1, $2)', [gym, defaultBranchId]);
+      await seed(db, defaultBranchId);
     }
     settings = await gymSettings(db, lock);
   }
   if (!settings) throw new Error('Demo settings could not be initialized.');
-  return { db, settings, now: shiftDays(new Date(), settings.clock_days) };
+  return { db, settings, branchId, now: shiftDays(new Date(), settings.clock_days) };
 }
 
-async function seed(db: DatabaseSession) {
+async function seed(db: DatabaseSession, branchId: string) {
   const now = new Date();
   const samples = [
     { name: 'Sofía Martínez', email: 'sofia@example.com', approved: false, enrolled: false, expires: null, age: 0 },
@@ -147,39 +150,40 @@ async function seed(db: DatabaseSession) {
     await db.query(`
       INSERT INTO demo_members (gym_id, branch_id, id, name, email, approved, enrolled, paid_through, rolling_day, created_at)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [gym, branch, id, sample.name, sample.email, sample.approved, sample.enrolled, sample.expires?.toISOString() ?? null,
+    [gym, branchId, id, sample.name, sample.email, sample.approved, sample.enrolled, sample.expires?.toISOString() ?? null,
       sample.expires ? localDay(sample.expires) : null, createdAt.toISOString()]);
     if (sample.expires) {
-      await addPayment(db, { memberId: id, amount: 45_000, method: 'cash', now: createdAt });
+      await addPayment(db, branchId, { memberId: id, amount: 45_000, method: 'cash', now: createdAt });
     }
   }
-  await syncAccess(db);
+  await syncAccess(db, branchId);
 }
 
-async function publicState(db: DatabaseSession, settings?: GymSettings) {
+async function publicState(db: DatabaseSession, branchId: string, settings?: GymSettings) {
   settings ??= await gymSettings(db);
   if (!settings) throw new Error('Demo settings are missing.');
   const now = shiftDays(new Date(), settings.clock_days);
   const [device] = await db.query<{ device_online: boolean }>(
-    'SELECT device_online FROM demo_branches WHERE gym_id = $1 AND id = $2', [gym, branch],
+    'SELECT device_online FROM demo_branches WHERE gym_id = $1 AND id = $2', [gym, branchId],
   );
+  if (!device) throw new DemoError('No encontramos esta sucursal.', 404);
   const members = await db.query<Member & { access_until: Timestamp | null }>(`
     SELECT m.id, m.name, m.email, m.approved, m.enrolled, m.paid_through, a.access_until
     FROM demo_members m LEFT JOIN demo_access a
       ON a.gym_id = m.gym_id AND a.branch_id = m.branch_id AND a.member_id = m.id
-    WHERE m.gym_id = $1 AND m.branch_id = $2 ORDER BY m.created_at DESC, m.id`, [gym, branch]);
+    WHERE m.gym_id = $1 AND m.branch_id = $2 ORDER BY m.created_at DESC, m.id`, [gym, branchId]);
   const payments = await db.query<{
     id: string; member_id: string | null; visitor_name: string | null; amount: number;
     method: string; created_at: Timestamp; applied: boolean;
   }>(`
     SELECT p.id, p.member_id, v.name AS visitor_name, p.amount, p.method, p.created_at, p.applied
     FROM demo_payments p LEFT JOIN demo_passes v ON v.gym_id = p.gym_id AND v.id = p.pass_id
-    WHERE p.gym_id = $1 AND p.branch_id = $2 ORDER BY p.created_at DESC, p.id`, [gym, branch]);
+    WHERE p.gym_id = $1 AND p.branch_id = $2 ORDER BY p.created_at DESC, p.id`, [gym, branchId]);
   const passes = await db.query<{
     id: string; name: string; amount: number; checked_in: boolean; created_at: Timestamp;
   }>(`
     SELECT id, name, amount, checked_in, created_at FROM demo_passes
-    WHERE gym_id = $1 AND branch_id = $2 ORDER BY created_at DESC, id`, [gym, branch]);
+    WHERE gym_id = $1 AND branch_id = $2 ORDER BY created_at DESC, id`, [gym, branchId]);
 
   return {
     now: now.toISOString(),
@@ -199,20 +203,20 @@ async function publicState(db: DatabaseSession, settings?: GymSettings) {
   };
 }
 
-async function lookupMember(db: DatabaseSession, id: string): Promise<Member | undefined> {
+async function lookupMember(db: DatabaseSession, id: string, branchId?: string): Promise<Member | undefined> {
   const [member] = await db.query<Member>(`
-    SELECT id, name, email, approved, enrolled, paid_through, rolling_day FROM demo_members
-    WHERE gym_id = $1 AND branch_id = $2 AND id = $3`, [gym, branch, id]);
+    SELECT id, branch_id, name, email, approved, enrolled, paid_through, rolling_day FROM demo_members
+    WHERE gym_id = $1 AND ($2::text IS NULL OR branch_id = $2) AND id = $3`, [gym, branchId ?? null, id]);
   return member;
 }
 
-async function findMember(db: DatabaseSession, id: string) {
-  const member = await lookupMember(db, id);
+async function findMember(db: DatabaseSession, id: string, branchId?: string) {
+  const member = await lookupMember(db, id, branchId);
   if (!member) throw new DemoError('No encontramos a este miembro.', 404);
   return member;
 }
 
-async function syncAccess(db: DatabaseSession, memberId?: string) {
+async function syncAccess(db: DatabaseSession, branchId: string, memberId?: string) {
   // The simulator checks this applied copy even when its connection to the app is down.
   await db.query(`
     INSERT INTO demo_access (gym_id, branch_id, member_id, access_until)
@@ -222,13 +226,13 @@ async function syncAccess(db: DatabaseSession, memberId?: string) {
       AND m.approved AND m.enrolled AND m.paid_through IS NOT NULL
       AND ($3::uuid IS NULL OR m.id = $3)
     ON CONFLICT (gym_id, branch_id, member_id) DO UPDATE SET access_until = EXCLUDED.access_until`,
-  [gym, branch, memberId ?? null]);
+  [gym, branchId, memberId ?? null]);
 }
 
-async function scan(db: DatabaseSession, member: Member, now: Date) {
+async function scan(db: DatabaseSession, branchId: string, member: Member, now: Date) {
   const [access] = await db.query<{ access_until: Timestamp }>(`
     SELECT access_until FROM demo_access WHERE gym_id = $1 AND branch_id = $2 AND member_id = $3`,
-  [gym, branch, member.id]);
+  [gym, branchId, member.id]);
   if (!member.enrolled) return { allowed: false, message: 'Huella sin registrar' };
   if (!access) return { allowed: false, message: 'Acceso pendiente de activación' };
   if (new Date(access.access_until) <= now) {
@@ -238,15 +242,15 @@ async function scan(db: DatabaseSession, member: Member, now: Date) {
   return { allowed: true, message: 'Acceso permitido' };
 }
 
-async function addPayment(db: DatabaseSession, payment: {
+async function addPayment(db: DatabaseSession, branchId: string, payment: {
   memberId?: string; passId?: string; providerReference?: string; amount: number;
-  method: DeskMethod | 'stripe' | 'mercadopago'; now: Date; applied?: boolean;
+  method: DeskMethod | 'stripe' | 'mercadopago' | 'spei'; now: Date; applied?: boolean;
 }) {
   await db.query(`
     INSERT INTO demo_payments (gym_id, branch_id, id, member_id, pass_id, provider_reference, amount, method, created_at, applied, cash_shift_id)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
       (SELECT id FROM demo_cash_shifts WHERE gym_id = $1 AND branch_id = $2 AND closed_at IS NULL))`,
-  [gym, branch, randomUUID(), payment.memberId ?? null, payment.passId ?? null, payment.providerReference ?? null,
+  [gym, branchId, randomUUID(), payment.memberId ?? null, payment.passId ?? null, payment.providerReference ?? null,
     payment.amount, payment.method, payment.now.toISOString(), payment.applied ?? true]);
 }
 
@@ -261,54 +265,54 @@ function localExpiry(context: ActionContext, member: Member) {
   return { expiry: rollingEnd(from, anchor), anchor };
 }
 
-async function updatePaidThrough(db: DatabaseSession, memberId: string, expiry: Date, anchor: number | null) {
+async function updatePaidThrough(db: DatabaseSession, branchId: string, memberId: string, expiry: Date, anchor: number | null) {
   await db.query(`UPDATE demo_members SET paid_through = $4, rolling_day = $5
-    WHERE gym_id = $1 AND branch_id = $2 AND id = $3`, [gym, branch, memberId, expiry.toISOString(), anchor]);
-  await syncAccess(db, memberId);
+    WHERE gym_id = $1 AND branch_id = $2 AND id = $3`, [gym, branchId, memberId, expiry.toISOString(), anchor]);
+  await syncAccess(db, branchId, memberId);
 }
 
 async function recordDeskPayment(context: ActionContext, member: Member, method: DeskMethod) {
   if (!member.approved) throw new DemoError('La solicitud requiere aprobación antes del pago.', 409);
   const { expiry, anchor } = localExpiry(context, member);
-  await addPayment(context.db, { memberId: member.id, amount: context.settings.price, method, now: context.now });
-  await updatePaidThrough(context.db, member.id, expiry, anchor);
+  await addPayment(context.db, member.branch_id, { memberId: member.id, amount: context.settings.price, method, now: context.now });
+  await updatePaidThrough(context.db, member.branch_id, member.id, expiry, anchor);
 }
 
-async function signupMember({ db, now }: ActionContext, nameValue: unknown, emailValue: unknown) {
+async function signupMember({ db, now, branchId }: ActionContext, nameValue: unknown, emailValue: unknown) {
   const name = nameField(nameValue);
   const email = emailField(emailValue);
   const [member] = await db.query<{ id: string }>(`
     INSERT INTO demo_members (gym_id, branch_id, id, name, email, created_at)
-    VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (gym_id, email) DO NOTHING RETURNING id`,
-  [gym, branch, randomUUID(), name, email, now.toISOString()]);
+    VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (gym_id, branch_id, email) DO NOTHING RETURNING id`,
+  [gym, branchId, randomUUID(), name, email, now.toISOString()]);
   if (!member) throw new DemoError('Ya existe un registro con este correo.', 409);
   return { memberId: member.id };
 }
 
 async function runAction(context: ActionContext, body: Record<string, unknown>) {
-  const { db, now, settings } = context;
+  const { db, now, settings, branchId } = context;
   switch (body.action) {
     case 'signup':
       return signupMember(context, body.name, body.email);
     case 'approve': {
-      const member = await findMember(db, identifier(body.memberId));
+      const member = await findMember(db, identifier(body.memberId), branchId);
       await db.query('UPDATE demo_members SET approved = true WHERE gym_id = $1 AND branch_id = $2 AND id = $3',
-        [gym, branch, member.id]);
+        [gym, branchId, member.id]);
       break;
     }
     case 'enroll': {
-      const member = await findMember(db, identifier(body.memberId));
+      const member = await findMember(db, identifier(body.memberId), branchId);
       if (!member.approved) throw new DemoError('Aprueba al miembro antes de registrar su huella.', 409);
       await db.query('UPDATE demo_members SET enrolled = true WHERE gym_id = $1 AND branch_id = $2 AND id = $3',
-        [gym, branch, member.id]);
-      await syncAccess(db, member.id);
+        [gym, branchId, member.id]);
+      await syncAccess(db, branchId, member.id);
       break;
     }
     case 'pay':
-      await recordDeskPayment(context, await findMember(db, identifier(body.memberId)), deskMethod(body.method));
+      await recordDeskPayment(context, await findMember(db, identifier(body.memberId), branchId), deskMethod(body.method));
       break;
     case 'scan':
-      return scan(db, await findMember(db, identifier(body.memberId)), now);
+      return scan(db, branchId, await findMember(db, identifier(body.memberId), branchId), now);
     case 'advance': {
       const days = integer(body.days, 1, 365, 'Elige entre 1 y 365 días.');
       if (settings.clock_days + days > 3_650) throw new DemoError('Reinicia la demo para volver a la fecha actual.', 409);
@@ -317,16 +321,23 @@ async function runAction(context: ActionContext, body: Record<string, unknown>) 
     }
     case 'connection':
       if (typeof body.online !== 'boolean') throw new DemoError('Selecciona un estado de conexión válido.');
-      await db.query('UPDATE demo_branches SET device_online = $3 WHERE gym_id = $1 AND id = $2', [gym, branch, body.online]);
-      if (body.online) await syncAccess(db);
+      await db.query('UPDATE demo_branches SET device_online = $3 WHERE gym_id = $1 AND id = $2', [gym, branchId, body.online]);
+      if (body.online) await syncAccess(db, branchId);
       break;
     case 'reset':
-      await db.query('DELETE FROM demo_members WHERE gym_id = $1', [gym]);
-      await db.query('DELETE FROM demo_passes WHERE gym_id = $1', [gym]);
-      await db.query('DELETE FROM demo_cash_shifts WHERE gym_id = $1', [gym]);
-      await db.query("UPDATE demo_gyms SET clock_days = 0, billing = 'rolling', fixed_day = 1 WHERE id = $1", [gym]);
-      await db.query('UPDATE demo_branches SET device_online = true WHERE gym_id = $1 AND id = $2', [gym, branch]);
-      await seed(db);
+      await db.query('DELETE FROM demo_members WHERE gym_id = $1 AND branch_id = $2', [gym, branchId]);
+      await db.query('DELETE FROM demo_passes WHERE gym_id = $1 AND branch_id = $2', [gym, branchId]);
+      await db.query('DELETE FROM demo_cash_shifts WHERE gym_id = $1 AND branch_id = $2', [gym, branchId]);
+      await db.query('DELETE FROM demo_classes WHERE gym_id = $1 AND branch_id = $2', [gym, branchId]);
+      if (branchId === defaultBranchId) {
+        await db.query(
+          `UPDATE demo_gyms SET clock_days = 0, billing = 'rolling', fixed_day = 1 WHERE id = $1
+           AND NOT EXISTS (SELECT 1 FROM demo_branches WHERE gym_id = $1 AND id <> $2)`, [gym, branchId],
+        );
+        await seed(db, branchId);
+      }
+      await db.query('UPDATE demo_branches SET device_online = true WHERE gym_id = $1 AND id = $2', [gym, branchId]);
+      await syncAccess(db, branchId);
       break;
     case 'settings': {
       if (body.billing !== 'rolling' && body.billing !== 'fixed') throw new DemoError('Selecciona un ciclo de cobro válido.');
@@ -341,20 +352,20 @@ async function runAction(context: ActionContext, body: Record<string, unknown>) 
       const method = deskMethod(body.method);
       const passId = randomUUID();
       await db.query(`INSERT INTO demo_passes (gym_id, branch_id, id, name, amount, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6)`, [gym, branch, passId, name, dayPassPrice, now.toISOString()]);
-      await addPayment(db, { passId, amount: dayPassPrice, now, method });
+        VALUES ($1, $2, $3, $4, $5, $6)`, [gym, branchId, passId, name, dayPassPrice, now.toISOString()]);
+      await addPayment(db, branchId, { passId, amount: dayPassPrice, now, method });
       return { passId };
     }
     case 'checkIn': {
       const passId = identifier(body.passId);
       const [pass] = await db.query<{ checked_in: boolean; created_at: Timestamp }>(`
         SELECT checked_in, created_at FROM demo_passes WHERE gym_id = $1 AND branch_id = $2 AND id = $3`,
-      [gym, branch, passId]);
+      [gym, branchId, passId]);
       if (!pass) throw new DemoError('Pase no encontrado.', 404);
       if (pass.checked_in) throw new DemoError('Este pase ya se usó.', 409);
       if (!sameLocalDate(now, new Date(pass.created_at))) throw new DemoError('Este pase venció al terminar el día.', 409);
       await db.query('UPDATE demo_passes SET checked_in = true WHERE gym_id = $1 AND branch_id = $2 AND id = $3',
-        [gym, branch, passId]);
+        [gym, branchId, passId]);
       break;
     }
     default:
@@ -363,15 +374,15 @@ async function runAction(context: ActionContext, body: Record<string, unknown>) 
   return undefined;
 }
 
-export async function getDemoState() {
+export async function getDemoState(branchId = defaultBranchId) {
   return transact(async (db) => {
     const { settings } = await prepare(db, 'FOR SHARE');
-    return publicState(db, settings);
+    return publicState(db, branchId, settings);
   });
 }
 
-async function memberPortalState({ db, now, settings }: ActionContext, memberId?: string) {
-  const member = memberId ? await findMember(db, identifier(memberId)) : undefined;
+async function memberPortalState({ db, now, settings }: ActionContext, memberId?: string, branchId?: string) {
+  const member = memberId ? await findMember(db, identifier(memberId), branchId) : undefined;
   return {
     now: now.toISOString(),
     members: member ? [memberView(member, now)] : [],
@@ -384,8 +395,8 @@ async function memberPortalState({ db, now, settings }: ActionContext, memberId?
   };
 }
 
-export async function getMemberPortalState(memberId?: string) {
-  return transact(async (db) => memberPortalState(await prepare(db, 'FOR SHARE'), memberId));
+export async function getMemberPortalState(memberId?: string, branchId?: string) {
+  return transact(async (db) => memberPortalState(await prepare(db, 'FOR SHARE'), memberId, branchId));
 }
 
 export async function submitMemberSignup(body: { name?: unknown; email?: unknown }) {
@@ -403,14 +414,14 @@ export async function applyMemberDemoPayment(memberId: string) {
   });
 }
 
-export async function importMembersFromCsv(csv: string, mode: 'preview' | 'apply') {
+export async function importMembersFromCsv(csv: string, mode: 'preview' | 'apply', branchId = defaultBranchId) {
   const rows = parseMemberCsv(csv);
   return transact(async (db) => {
     const { now } = await prepare(db, mode === 'apply' ? 'FOR UPDATE' : 'FOR SHARE');
     const eligible = rows.filter((row) => row.status === 'ready');
     const matches = await db.query<{ email: string }>(
-      'SELECT lower(email) AS email FROM demo_members WHERE gym_id = $1 AND lower(email) = ANY($2::text[])',
-      [gym, eligible.map((row) => row.email)],
+      'SELECT lower(email) AS email FROM demo_members WHERE gym_id = $1 AND branch_id = $2 AND lower(email) = ANY($3::text[])',
+      [gym, branchId, eligible.map((row) => row.email)],
     );
     const existing = new Set(matches.map(({ email }) => email));
     markExistingImports(eligible, existing);
@@ -433,8 +444,8 @@ export async function importMembersFromCsv(csv: string, mode: 'preview' | 'apply
           source.paid_through, source.rolling_day, $3::timestamptz
         FROM jsonb_to_recordset($4::jsonb)
           AS source(id uuid, name text, email text, paid_through timestamptz, rolling_day int)
-        ON CONFLICT (gym_id, email) DO NOTHING RETURNING email`,
-      [gym, branch, now.toISOString(), JSON.stringify(records)]);
+        ON CONFLICT (gym_id, branch_id, email) DO NOTHING RETURNING email`,
+      [gym, branchId, now.toISOString(), JSON.stringify(records)]);
       imported = inserted.length;
       const insertedEmails = new Set(inserted.map(({ email }) => email));
       markExistingImports(pending, new Set(pending.filter((row) => !insertedEmails.has(row.email)).map((row) => row.email)));
@@ -461,13 +472,13 @@ function markExistingImports(rows: MemberImportRow[], existing: Set<string>) {
   }
 }
 
-export async function runDemoAction(input: unknown) {
+export async function runDemoAction(input: unknown, branchId = defaultBranchId) {
   const body = object(input);
   return transact(async (db) => {
-    const context = await prepare(db);
+    const context = await prepare(db, 'FOR UPDATE', branchId);
     const result = await runAction(context, body);
     const changesSettings = body.action === 'advance' || body.action === 'reset' || body.action === 'settings';
-    return { state: await publicState(db, changesSettings ? undefined : context.settings), result };
+    return { state: await publicState(db, branchId, changesSettings ? undefined : context.settings), result };
   });
 }
 
@@ -477,7 +488,7 @@ export async function recordProviderPayment(payment: {
   memberId: string;
   providerReference: string;
   amount: number;
-  provider?: 'stripe' | 'mercadopago';
+  provider?: 'stripe' | 'mercadopago' | 'spei';
   paidThrough?: string;
   expectedPaidThrough?: string | null;
 }): Promise<ProviderPaymentResult> {
@@ -509,13 +520,13 @@ export async function recordProviderPayment(payment: {
     const expectedMatches = payment.expectedPaidThrough === undefined || payment.expectedPaidThrough === current;
     const newer = expiry > context.now && (current === null || expiry > new Date(current));
     const applied = expectedMatches && newer;
-    await addPayment(db, { ...payment, memberId, method: payment.provider ?? 'stripe', now: context.now, applied });
+    await addPayment(db, member.branch_id, { ...payment, memberId, method: payment.provider ?? 'stripe', now: context.now, applied });
     if (payment.providerReference.startsWith('stripe:invoice:')) {
       const invoiceId = payment.providerReference.slice('stripe:invoice:'.length);
       await db.query('UPDATE demo_payment_issues SET resolved = true WHERE gym_id = $1 AND id = $2',
         [gym, 'stripe:failed:' + invoiceId]);
     }
-    if (applied) await updatePaidThrough(db, memberId, expiry, anchor);
+    if (applied) await updatePaidThrough(db, member.branch_id, memberId, expiry, anchor);
     return { duplicate: false, applied };
   });
 }

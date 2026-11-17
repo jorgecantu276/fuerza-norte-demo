@@ -4,6 +4,13 @@ import { ArrowRight, Download, FileUp, LockKeyhole, UserRoundPlus } from 'lucide
 import { useEffect, useState, type FormEvent } from 'react';
 
 export type Staff = { id: string; name: string; email: string; role: 'admin' | 'staff' };
+export type Branch = { id: string; name: string };
+
+export const activeBranch = () => typeof window === 'undefined' ? null : window.sessionStorage.getItem('fuerza-norte-branch');
+export function setActiveBranch(branchId: string | null) {
+  if (branchId) window.sessionStorage.setItem('fuerza-norte-branch', branchId);
+  else window.sessionStorage.removeItem('fuerza-norte-branch');
+}
 
 export class RequestError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -13,10 +20,15 @@ export class RequestError extends Error {
 }
 
 export async function request<T>(url: string, data?: Record<string, unknown>, method = data ? 'POST' : 'GET'): Promise<T> {
+  const headers = new Headers();
+  const branchId = activeBranch();
+  if (branchId) headers.set('x-gym-branch', branchId);
+  if (data) headers.set('Content-Type', 'application/json');
   const response = await fetch(url, {
     method,
     cache: 'no-store',
-    ...(data ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}),
+    headers,
+    body: data ? JSON.stringify(data) : undefined,
   });
   const body = await response.json().catch(() => null);
   if (!response.ok) {
@@ -62,9 +74,9 @@ export function StaffLogin({ onLogin }: { onLogin: (staff: Staff) => void }) {
 }
 
 const roles = { admin: 'Administración', staff: 'Recepción' } as const;
-type StaffAccount = Staff & { enabled: boolean };
+type StaffAccount = Staff & { enabled: boolean; branchId?: string | null };
 
-export function StaffAccounts() {
+export function StaffAccounts({ branches }: { branches: Branch[] }) {
   const [accounts, setAccounts] = useState<StaffAccount[] | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -99,17 +111,17 @@ export function StaffAccounts() {
     }
   }
 
-  async function updateAccount(account: StaffAccount) {
+  async function updateAccount(account: StaffAccount, branchId?: string) {
     setBusy(true);
     setStatus('');
     setError('');
     try {
       const { account: updated } = await request<{ account: StaffAccount }>('/api/staff/accounts', {
         id: account.id,
-        enabled: !account.enabled,
+        ...(branchId ? { branchId } : { enabled: !account.enabled }),
       }, 'PATCH');
-      setAccounts((current) => current?.map((person) => person.id === updated.id ? updated : person) ?? []);
-      setStatus(updated.enabled ? 'Cuenta habilitada.' : 'Cuenta deshabilitada.');
+      setAccounts((current) => current?.map((person) => person.id === updated.id ? { ...person, ...updated } : person) ?? []);
+      setStatus(branchId ? 'Sucursal actualizada.' : updated.enabled ? 'Cuenta habilitada.' : 'Cuenta deshabilitada.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No se pudo actualizar la cuenta.');
     } finally {
@@ -126,7 +138,11 @@ export function StaffAccounts() {
           <tbody>
             {accounts?.map((account) => (
               <tr key={account.id}>
-                <td><strong>{account.name}</strong></td><td>{account.email}</td><td>{roles[account.role]}</td>
+                <td><strong>{account.name}</strong></td><td>{account.email}</td>
+                <td>{roles[account.role]}{account.role === 'staff' && <select className="staff-branch-field" aria-label={'Sucursal de ' + account.name}
+                  disabled={busy} value={account.branchId ?? ''} onChange={(event) => void updateAccount(account, event.target.value)}>
+                  {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                </select>}</td>
                 <td>{account.role === 'admin' ? 'Habilitado' : <button
                   type="button" className="text-button" disabled={busy} onClick={() => void updateAccount(account)}
                   aria-label={`${account.enabled ? 'Deshabilitar' : 'Habilitar'} cuenta de ${account.name}`}
@@ -144,6 +160,7 @@ export function StaffAccounts() {
           <label>Nombre<input name="name" autoComplete="off" maxLength={100} minLength={2} required /></label>
           <label>Correo electrónico<input name="email" type="email" autoComplete="off" maxLength={254} required /></label>
           <label>Rol<select name="role" defaultValue="staff"><option value="staff">Recepción</option><option value="admin">Administración</option></select></label>
+          <label>Sucursal de recepción<select name="branchId" required>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
           <label>Contraseña<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /><small className="field-hint">Mínimo 12 caracteres.</small></label>
           {error && <p className="form-error" role="alert">{error}</p>}
           {status && <p role="status">{status}</p>}

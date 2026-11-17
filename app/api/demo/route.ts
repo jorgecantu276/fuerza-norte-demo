@@ -1,14 +1,14 @@
 import { getDemoState, runDemoAction } from '../../../lib/domain';
 import { memberApiError, memberRequestBody, privateJson } from '../../../lib/member-api';
-import { getStaff } from '../../../lib/staff-auth';
+import { requireBranchStaff } from '../../../lib/branch-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
   try {
-    if (!await getStaff(request)) return privateJson({ error: 'Inicia sesión para abrir recepción.' }, 401);
-    return privateJson(await getDemoState());
+    const { branchId } = await requireBranchStaff(request);
+    return privateJson(await getDemoState(branchId));
   } catch (error) {
     return memberApiError(error);
   }
@@ -16,13 +16,12 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const staff = await getStaff(request);
-    if (!staff) return privateJson({ error: 'Inicia sesión para abrir recepción.' }, 401);
+    const { staff, branchId } = await requireBranchStaff(request);
     const input = await memberRequestBody(request);
-    if (staff.role !== 'admin' && (input.action === 'reset' || input.action === 'settings')) {
+    if (staff.role !== 'admin' && ['reset', 'settings', 'advance'].includes(String(input.action))) {
       return privateJson({ error: 'Solo un administrador puede realizar esta acción.' }, 403);
     }
-    return privateJson(await runDemoAction(input));
+    return privateJson(await runDemoAction(input, branchId));
   } catch (error) {
     return memberApiError(error);
   }

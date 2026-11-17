@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { defaultBranchId } from './branch-schema';
 import { transact, type DatabaseSession } from './storage';
 
 export type Staff = { id: string; name: string; email: string; role: 'admin' | 'staff' };
-export type StaffAccount = Staff & { enabled: boolean };
+export type StaffAccount = Staff & { enabled: boolean; branchId?: string | null };
 type StaffCredential = StaffAccount & { password_hash: string };
 
 const gym = 'matamoros-demo';
@@ -217,8 +218,9 @@ export async function requireStaffAdmin(request: Request): Promise<Staff> {
 
 export async function listStaffAccounts() {
   return transact((db) => db.query<StaffAccount>(`
-    SELECT id, name, email, role, enabled FROM demo_staff_accounts
-    WHERE gym_id = $1 ORDER BY role, name, email`, [gym]));
+    SELECT a.id, a.name, a.email, a.role, a.enabled, b.branch_id AS "branchId"
+    FROM demo_staff_accounts a LEFT JOIN demo_staff_branches b ON b.gym_id = a.gym_id AND b.staff_id = a.id
+    WHERE a.gym_id = $1 ORDER BY a.role, a.name, a.email`, [gym]));
 }
 
 export async function createStaffAccount(input: Record<string, unknown>) {
@@ -231,9 +233,44 @@ export async function createStaffAccount(input: Record<string, unknown>) {
   if (!password) throw new StaffAuthError('Usa una contraseña de 12 a 128 caracteres.', 400);
   if (role !== 'admin' && role !== 'staff') throw new StaffAuthError('Elige un rol válido.', 400);
   const hash = await hashPassword(password);
-  const account = await transact((db) => insertAccount(db, { name, email, role }, hash));
-  if (!account) throw new StaffAuthError('Ya existe una cuenta con este correo.', 409);
-  return account;
+  return transact(async (db) => {
+    const branchId = typeof input.branchId === 'string' && input.branchId ? input.branchId : defaultBranchId;
+    if (role === 'staff') await verifyBranch(db, branchId);
+    const account = await insertAccount(db, { name, email, role }, hash);
+    if (!account) throw new StaffAuthError('Ya existe una cuenta con este correo.', 409);
+    if (role === 'staff') await assignBranch(db, account.id, branchId);
+    return { ...account, branchId: role === 'staff' ? branchId : null };
+  });
+}
+
+async function verifyBranch(db: DatabaseSession, branchId: string) {
+  const [branch] = await db.query('SELECT id FROM demo_branches WHERE gym_id = $1 AND id = $2', [gym, branchId]);
+  if (!branch) throw new StaffAuthError('Selecciona una sucursal válida.', 400);
+}
+
+function assignBranch(db: DatabaseSession, id: string, branchId: string) {
+  return db.query(
+    'INSERT INTO demo_staff_branches (gym_id, staff_id, branch_id) VALUES ($1,$2,$3) '
+    + 'ON CONFLICT (gym_id, staff_id) DO UPDATE SET branch_id = EXCLUDED.branch_id',
+    [gym, id, branchId],
+  );
+}
+
+export async function setStaffAccountBranch(input: Record<string, unknown>) {
+  const { id, branchId } = input;
+  if (typeof id !== 'string' || !uuidPattern.test(id) || typeof branchId !== 'string') {
+    throw new StaffAuthError('Selecciona una cuenta y una sucursal válidas.', 400);
+  }
+  return transact(async (db) => {
+    await verifyBranch(db, branchId);
+    const [account] = await db.query<StaffAccount>(
+      "SELECT id, name, email, role, enabled FROM demo_staff_accounts WHERE gym_id = $1 AND id = $2 AND role = 'staff' FOR UPDATE",
+      [gym, id],
+    );
+    if (!account) throw new StaffAuthError('Selecciona una cuenta de recepción.', 404);
+    await assignBranch(db, id, branchId);
+    return { ...account, branchId };
+  });
 }
 
 export async function setStaffAccountEnabled(input: Record<string, unknown>) {

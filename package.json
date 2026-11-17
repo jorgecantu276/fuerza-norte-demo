@@ -12,7 +12,11 @@
     "test:stress": "node tests/stress.test.mjs",
     "test:staff": "node --test tests/staff.test.mjs",
     "test:pilot": "node --test tests/pilot.test.mjs",
-    "test:mercadopago": "node --test tests/mercadopago.test.cjs"
+    "test:mercadopago": "node --test tests/mercadopago.test.cjs",
+    "test:spei": "node --test tests/spei.test.cjs",
+    "test:whatsapp": "node --test tests/whatsapp.test.cjs",
+    "test:classes": "node --test tests/classes.test.mjs",
+    "test:branches": "node --test tests/branches.test.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.16",

@@ -1,13 +1,16 @@
 'use client';
 
 import {
-  Activity, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, MessageCircle,
+  Activity, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown,
   CircleAlert, Clock3, CreditCard, FileUp, Fingerprint, LayoutDashboard, Link2, LoaderCircle,
   LockKeyhole, LogOut, Plus, RotateCcw, Search, Settings, Ticket, UserRound, UsersRound, Wallet, Wifi, WifiOff, X, Zap,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
-import { MemberImport, request, RequestError, StaffAccounts, StaffLogin, type Staff } from './staff-panels';
+import { activeBranch, MemberImport, request, RequestError, setActiveBranch, StaffAccounts, StaffLogin, type Branch, type Staff } from './staff-panels';
 import { CashClosing, MemberQr, PaymentInbox, RenewalQueue, StaffQrCheckIn } from './pilot-panels';
+import { MemberClasses, StaffClasses } from './class-panels';
+import WhatsAppSettings from './whatsapp-settings';
+import { SpeiPanel } from './spei-panel';
 
 type Status = 'pending' | 'approved' | 'active' | 'expired';
 type Member = {
@@ -24,7 +27,7 @@ type DemoState = {
   settings: { billing: 'rolling' | 'fixed'; fixedDay: number; price: number };
   stripeEnabled: boolean; deviceOnline: boolean; dayPassPrice: number;
 };
-type Section = 'overview' | 'members' | 'import' | 'payments' | 'renewals' | 'cash' | 'passes' | 'settings';
+type Section = 'overview' | 'members' | 'import' | 'classes' | 'payments' | 'renewals' | 'cash' | 'passes' | 'settings';
 type View = 'staff' | 'portal';
 type Scan = { allowed: boolean; message: string; memberId: string };
 type Dialog = 'signup' | 'reset' | null;
@@ -32,11 +35,15 @@ type Dialog = 'signup' | 'reset' | null;
 const sections = [
   { id: 'overview', label: 'Resumen', icon: LayoutDashboard },
   { id: 'members', label: 'Socios', icon: UsersRound },
-  { id: 'payments', label: 'Pagos', icon: CreditCard },
-  { id: 'renewals', label: 'Cobranza', icon: MessageCircle },
-  { id: 'cash', label: 'Corte de caja', icon: Wallet },
-  { id: 'passes', label: 'Pases de día', icon: Ticket },
+  { id: 'payments', label: 'Cobros', icon: CreditCard },
   { id: 'settings', label: 'Configuración', icon: Settings },
+] as const;
+
+const memberTabs = [
+  { id: 'members', label: 'Socios' }, { id: 'classes', label: 'Clases' }, { id: 'passes', label: 'Pases de día' },
+] as const;
+const paymentTabs = [
+  { id: 'payments', label: 'Pagos' }, { id: 'renewals', label: 'Renovaciones' }, { id: 'cash', label: 'Corte de caja' },
 ] as const;
 
 const statusLabels: Record<Status, string> = {
@@ -44,7 +51,7 @@ const statusLabels: Record<Status, string> = {
 };
 const methodLabels: Record<string, string> = {
   cash: 'Efectivo', transfer: 'Transferencia', terminal: 'Terminal',
-  online_demo: 'Pago simulado', stripe: 'Stripe', stripe_subscription: 'Stripe · recurrente', mercadopago: 'Mercado Pago',
+  online_demo: 'Pago simulado', stripe: 'Stripe', stripe_subscription: 'Stripe · recurrente', mercadopago: 'Mercado Pago', spei: 'SPEI',
 };
 const moneyFormat = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const dateFormat = new Intl.DateTimeFormat('es-MX', {
@@ -81,6 +88,8 @@ function PaymentMethod({ value, onChange }: { value: string; onChange: (value: s
 
 export default function Home() {
   const [staff, setStaff] = useState<Staff | null | undefined>(undefined);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchId, setBranchId] = useState('');
   const [staffState, setStaffState] = useState<DemoState | null>(null);
   const [memberState, setMemberState] = useState<DemoState | null>(null);
   const [view, setView] = useState<View>('staff');
@@ -107,6 +116,10 @@ export default function Home() {
   const staffWorkspace = staff && !memberPortal;
   const admin = staff?.role === 'admin';
   const visibleSections = sections.filter(({ id }) => id !== 'settings' || admin);
+  const group = section === 'import' || memberTabs.some(({ id }) => id === section) ? 'members'
+    : paymentTabs.some(({ id }) => id === section) ? 'payments' : section;
+  const tabs = group === 'members' ? memberTabs : group === 'payments' ? paymentTabs : null;
+  const branchName = branches.find(({ id }) => id === branchId)?.name ?? 'Sucursal Matamoros';
 
   async function load(source: 'staff' | 'member', initialMemberId?: string) {
     try {
@@ -129,6 +142,50 @@ export default function Home() {
       } else {
         setLoadError(error instanceof Error ? error.message : 'No se pudo cargar el gimnasio.');
       }
+    }
+  }
+
+  async function loadStaffBranch(memberId?: string) {
+    try {
+      const result = await request<{ branches: Branch[] }>('/api/staff/branches');
+      setBranches(result.branches);
+      const stored = activeBranch();
+      const selected = result.branches.find(({ id }) => id === stored) ?? result.branches[0];
+      if (!selected) throw new Error('Tu cuenta necesita una sucursal asignada.');
+      setActiveBranch(selected.id);
+      setBranchId(selected.id);
+      await load('staff', memberId);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'No se pudieron cargar las sucursales.');
+    }
+  }
+
+  function switchBranch(id: string) {
+    if (id === branchId) return;
+    setActiveBranch(id);
+    setBranchId(id);
+    setMemberId('');
+    setScan(null);
+    setNotice(null);
+    setSearch('');
+    setStaffState(null);
+    void load('staff');
+  }
+
+  async function addBranch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const name = new FormData(form).get('name');
+    setBusy(true);
+    try {
+      const { branch } = await request<{ branch: Branch }>('/api/staff/branches', { name });
+      setBranches((current) => [...current, branch]);
+      form.reset();
+      setNotice({ text: 'Sucursal creada.' });
+    } catch (error) {
+      setNotice({ error: true, text: error instanceof Error ? error.message : 'No se pudo crear la sucursal.' });
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -169,7 +226,8 @@ export default function Home() {
       setStaff(session);
       const source = portalView && (separatePortal || !session) ? 'member' : 'staff';
       if (source === 'staff' && !session) return;
-      await load(source, url.searchParams.get('miembro') ?? undefined);
+      if (source === 'staff') await loadStaffBranch(url.searchParams.get('miembro') ?? undefined);
+      else await load('member');
       if (!active) return;
       if (linkError) setNotice({ text: linkError, error: true });
       const payment = url.searchParams.get('pago') ?? url.searchParams.get('payment');
@@ -236,7 +294,7 @@ export default function Home() {
       url.searchParams.delete('vista');
       url.searchParams.delete('miembro');
       url.searchParams.delete('modo');
-      if (staff && !staffState) void load('staff');
+      if (staff && !staffState) void loadStaffBranch();
     }
     url.searchParams.delete('pago');
     url.searchParams.delete('payment');
@@ -244,6 +302,9 @@ export default function Home() {
   }
 
   function clearStaffSession() {
+    setActiveBranch(null);
+    setBranches([]);
+    setBranchId('');
     setStaff(null);
     setStaffState(null);
     setView('staff');
@@ -263,7 +324,7 @@ export default function Home() {
     setStaff(session);
     setLoadError('');
     setSection('overview');
-    void load('staff');
+    void loadStaffBranch();
   }
 
   async function logout() {
@@ -490,10 +551,10 @@ export default function Home() {
       {syncPending && <p className="sync-note"><Clock3 size={13} /> Renovación pendiente de sincronizar</p>}
       <div className="door-clock">
         <div><Clock3 size={16} /><span>Reloj de la demo</span><strong>{dateText(state.now)}</strong></div>
-        <div className="clock-actions">
+        {admin && <div className="clock-actions">
           <button onClick={() => advanceTime(1)} disabled={busy}>+1 día</button>
           <button onClick={advanceToExpiry} disabled={busy || !expiryIsFuture}>Ir al vencimiento <ArrowUpRight size={13} /></button>
-        </div>
+        </div>}
       </div>
       <StaffQrCheckIn />
     </section>
@@ -551,7 +612,7 @@ export default function Home() {
         <div className="brand"><span className="brand-mark"><Zap size={23} fill="currentColor" strokeWidth={1.7} /></span><div><strong>FUERZA NORTE</strong><small>MATAMOROS, TAM.</small></div></div>
         <nav aria-label="Navegación del gimnasio" className="sidebar-nav">
           {visibleSections.map(({ id, label, icon: Icon }) => {
-            const current = view === 'staff' && (section === id || (section === 'import' && id === 'members'));
+            const current = view === 'staff' && (group === id);
             return <button key={id} className={current ? 'active' : ''} aria-current={current ? 'page' : undefined} aria-label={label} onClick={() => { if (view !== 'staff') changeView('staff'); setSection(id); }} title={label}><Icon size={18} strokeWidth={1.8} /><span>{label}</span></button>;
           })}
         </nav>
@@ -563,7 +624,10 @@ export default function Home() {
       <div className="workspace">
         <header className="topbar">
           <div className="topbar-current">
-            {staffWorkspace ? <><span>Fuerza Norte</span><span className="topbar-divider">/</span><strong>{view === 'portal' ? 'Portal del socio' : 'Sucursal Matamoros'}</strong></> : <strong>Fuerza Norte</strong>}
+            {staffWorkspace ? <><span>Fuerza Norte</span><span className="topbar-divider">/</span>{branches.length > 1 ? <select className="branch-picker" value={branchId} disabled={busy || !staffState}
+              aria-label="Sucursal" onChange={(event) => switchBranch(event.target.value)}>
+              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+            </select> : <strong>{branchName}</strong>}</> : <strong>Fuerza Norte</strong>}
           </div>
           <div className="view-toggle" aria-label="Cambiar vista">
             <button className={view === 'staff' ? 'is-current' : ''} aria-pressed={view === 'staff'} onClick={() => changeView('staff')}><LayoutDashboard size={15} /> {staff ? 'Recepción' : 'Personal'}</button>
@@ -579,14 +643,14 @@ export default function Home() {
           )}
           {!state && (staff === undefined || view === 'portal' || staff) && (
             <div className="card initial-status" role="status">
-              {loadError ? <><CircleAlert size={24} /><p>{loadError}</p><button className="button button-primary" onClick={() => void load(memberPortal ? 'member' : 'staff')}>Volver a intentar</button></> : <><LoaderCircle className="spin" size={25} /><p>Cargando el gimnasio…</p></>}
+              {loadError ? <><CircleAlert size={24} /><p>{loadError}</p><button className="button button-primary" onClick={() => void (memberPortal ? load('member') : loadStaffBranch())}>Volver a intentar</button></> : <><LoaderCircle className="spin" size={25} /><p>Cargando el gimnasio…</p></>}
             </div>
           )}
           {state && staff && view === 'staff' && (
             <>
               <div className="page-heading">
                 <div><div className="page-date"><CalendarDays size={15} /> {longDateFormat.format(new Date(state.now))}</div>
-                  <h1>{section === 'overview' ? 'Panel de recepción' : section === 'import' ? 'Importar socios' : sections.find((item) => item.id === section)?.label}</h1>
+                  <h1>{section === 'overview' ? 'Panel de recepción' : section === 'import' ? 'Importar socios' : tabs?.find((item) => item.id === section)?.label ?? sections.find((item) => item.id === section)?.label}</h1>
                 </div>
                 {(section === 'overview' || section === 'members') && (
                   <div className="heading-actions">
@@ -596,6 +660,10 @@ export default function Home() {
                 )}
                 {section === 'import' && <button className="button button-secondary" onClick={() => setSection('members')}>Volver a socios</button>}
               </div>
+              {tabs && section !== 'import' && <nav className="section-tabs" aria-label={group === 'members' ? 'Socios y clases' : 'Cobros'}>
+                {tabs.map(({ id, label }) => <button key={id} type="button" aria-current={section === id ? 'page' : undefined}
+                  onClick={() => setSection(id)}>{label}</button>)}
+              </nav>}
               {section === 'overview' && (
                 <dl className="stats">
                   <div><dt>Socios activos</dt><dd>{state.members.filter((candidate) => candidate.status === 'active').length}</dd></div>
@@ -606,11 +674,18 @@ export default function Home() {
               {(section === 'overview' || section === 'members') && (
                 <div className="dashboard-grid workbench">{memberTable}<aside className="inspector" aria-label="Acceso y ficha del socio">{doorCard}{memberCard}</aside></div>
               )}
-              {section === 'import' && <MemberImport onImported={() => load('staff')} />}
+              {section === 'import' && <MemberImport key={branchId} onImported={() => load('staff')} />}
+              {section === 'classes' && <StaffClasses key={branchId} branchId={branchId} />}
               {section === 'renewals' && (
-                <div className="dashboard-grid renewals-layout"><RenewalQueue /><PaymentInbox canResolve={admin} /></div>
+                <div className="content-column">
+                  <div className="dashboard-grid renewals-layout" key={branchId}><RenewalQueue /><PaymentInbox canResolve={admin} /></div>
+                  <details className="card optional-panel">
+                    <summary>Recordatorios automáticos por WhatsApp</summary>
+                    <WhatsAppSettings key={branchId} admin={admin} />
+                  </details>
+                </div>
               )}
-              {section === 'cash' && <CashClosing />}
+              {section === 'cash' && <CashClosing key={branchId} />}
               {section === 'payments' && (
                 <div className="dashboard-grid">
                   <section className="card table-card">
@@ -637,7 +712,17 @@ export default function Home() {
               )}
               {section === 'settings' && admin && (
                 <div className="content-column">
-                  <StaffAccounts />
+                  <section className="card simple-card settings-card">
+                    <h2>Sucursales</h2>
+                    <form className="stack" onSubmit={addBranch}>
+                      <label>Nueva sucursal<input name="name" maxLength={80} minLength={2} required /></label>
+                      <button className="button button-secondary" disabled={busy}><Plus size={16} /> Agregar sucursal</button>
+                    </form>
+                  </section>
+                  <details className="optional-panel">
+                    <summary>Cuentas del personal</summary>
+                    <StaffAccounts branches={branches} />
+                  </details>
                   <section className="card simple-card settings-card">
                     <h2>Facturación de membresías</h2>
                     <form className="stack" onSubmit={(event) => { event.preventDefault(); void act('settings', { billing, fixedDay }, 'Configuración guardada.'); }}>
@@ -677,13 +762,14 @@ export default function Home() {
                       </>}
                       {mercadoPagoEnabled && !autopay && <button className="button button-secondary" disabled={busy} onClick={() => void mercadoPagoPayment()}><Wallet size={16} /> Pagar con Mercado Pago</button>}
                     </div>}
+                    {member.enrolled && member.status !== 'pending' && <SpeiPanel key={'spei:' + member.id} memberId={member.id} memberPortal={memberPortal} branchId={branchId} />}
                     {member.status === 'active' && member.enrolled && <MemberQr key={member.id} memberId={member.id} memberPortal={memberPortal} />}
                   </>}
                 </section>
-                <section className="card simple-card">
+                {member ? <MemberClasses key={branchId + ':' + member.id} memberId={member.id} memberPortal={memberPortal} /> : <section className="card simple-card">
                   <span className="stat-icon"><UsersRound size={21} /></span><h2>Solicitar membresía</h2><p>Envíanos tus datos. Recepción revisará tu solicitud y registrará tu huella en el gimnasio.</p>
                   {signupForm}
-                </section>
+                </section>}
               </div>
             </div>
           )}

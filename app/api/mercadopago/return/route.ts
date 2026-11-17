@@ -1,6 +1,7 @@
 import { getMemberAccess } from '@/lib/member-access';
 import { getMercadoPagoAttempt, mercadoPagoConfig, reconcileMercadoPagoPayment } from '@/lib/pilot-payments';
 import { getStaff } from '@/lib/staff-auth';
+import { findBranchForMember, staffBranchChoices } from '@/lib/branch-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,8 +18,10 @@ export async function GET(request: Request) {
     if (config && attemptId) {
       const attempt = await getMercadoPagoAttempt(attemptId);
       const staff = attempt && !attempt.member_portal ? await getStaff(request) : null;
-      if (attempt && (staff || await getMemberAccess(request) === attempt.member_id)) {
-        if (staff) {
+      const branchId = attempt ? await findBranchForMember(attempt.member_id) : null;
+      const allowedStaff = staff && branchId && (await staffBranchChoices(staff)).some(({ id }) => id === branchId);
+      if (attempt && (allowedStaff || await getMemberAccess(request) === attempt.member_id)) {
+        if (allowedStaff) {
           destination.searchParams.delete('modo');
           destination.searchParams.set('miembro', attempt.member_id);
         }

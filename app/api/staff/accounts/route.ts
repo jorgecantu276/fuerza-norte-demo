@@ -1,6 +1,7 @@
 import {
-  createStaffAccount, listStaffAccounts, readStaffJson, requireStaffAdmin, setStaffAccountEnabled, StaffAuthError,
+  createStaffAccount, listStaffAccounts, readStaffJson, requireStaffAdmin, setStaffAccountBranch, setStaffAccountEnabled, StaffAuthError,
 } from '../../../../lib/staff-auth';
+import { staffBranchChoices } from '../../../../lib/branch-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,7 +27,8 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    await requireStaffAdmin(request);
+    const staff = await requireStaffAdmin(request);
+    await staffBranchChoices(staff);
     const account = await createStaffAccount(await readStaffJson(request));
     return respond({ account }, 201);
   } catch (error) {
@@ -37,7 +39,8 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     await requireStaffAdmin(request);
-    const account = await setStaffAccountEnabled(await readStaffJson(request));
+    const input = await readStaffJson(request);
+    const account = 'branchId' in input ? await setStaffAccountBranch(input) : await setStaffAccountEnabled(input);
     return respond({ account });
   } catch (error) {
     return failure(error);

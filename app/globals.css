@@ -41,9 +41,10 @@ svg { flex: none; }
 .sidebar-footer button { min-height: 36px; font-size: 12px; }
 .workspace { min-width: 0; }
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 62px; padding: 8px clamp(18px, 3vw, 46px); background: var(--page); border-bottom: 1px solid var(--line); }
-.topbar-current { display: flex; align-items: center; gap: 9px; padding-left: 1px; color: var(--muted); font-size: 13px; }
+.topbar-current { display: flex; align-items: center; gap: 9px; min-width: 0; padding-left: 1px; color: var(--muted); font-size: 13px; }
 .topbar-current strong { color: var(--ink); font-weight: 650; }
 .topbar-divider { color: #969187; font-size: 15px; }
+.branch-picker { width: auto; min-width: 0; max-width: 100%; min-height: 33px; padding: 4px 6px; color: var(--ink); font-weight: 650; }
 .view-toggle { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 5px; background: #eeece5; white-space: nowrap; }
 .view-toggle button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 8px; min-height: 31px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 650; }
 .view-toggle button.is-current { background: var(--surface); color: var(--ink); border-color: #e6e1d6; }
@@ -56,6 +57,14 @@ main { width: min(100%, 1540px); margin: 0 auto; padding: 31px clamp(18px, 3vw, 
 .page-date::first-letter { text-transform: uppercase; }
 .page-heading > .button-primary { background: var(--signal); color: #2c2315; border-color: #deb04e; }
 .page-heading > .button-primary:hover { background: #facd71; }
+
+.section-tabs { display: flex; flex-wrap: wrap; gap: 2px 19px; margin-bottom: 17px; border-bottom: 1px solid var(--line); }
+.section-tabs button { padding: 9px 2px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; color: var(--muted); background: transparent; font-size: 13px; font-weight: 650; }
+.section-tabs button:hover, .section-tabs button[aria-current="page"] { color: var(--ink); }
+.section-tabs button[aria-current="page"] { border-color: #956308; }
+.optional-panel.card { padding: 15px; }
+.optional-panel > summary, .simple-card > summary { cursor: pointer; width: fit-content; font-weight: 650; }
+.optional-panel[open] > summary, .simple-card[open] > summary { margin-bottom: 14px; }
 
 .card { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .card-heading { display: flex; min-width: 0; gap: 14px; align-items: center; justify-content: space-between; }

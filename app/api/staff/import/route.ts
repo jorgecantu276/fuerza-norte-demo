@@ -1,6 +1,7 @@
 import { DemoError, importMembersFromCsv } from '@/lib/domain';
+import { requireBranchStaff } from '@/lib/branch-access';
 import { MemberCsvError, memberCsvByteLimit } from '@/lib/member-import';
-import { assertStaffMutationOrigin, getStaff, StaffAuthError } from '@/lib/staff-auth';
+import { assertStaffMutationOrigin, StaffAuthError } from '@/lib/staff-auth';
 
 export const runtime = 'nodejs';
 
@@ -43,13 +44,13 @@ async function readPayload(request: Request): Promise<unknown> {
 export async function POST(request: Request) {
   try {
     assertStaffMutationOrigin(request);
-    if (!(await getStaff(request))) throw new DemoError('Inicia sesión para importar socios.', 401);
+    const { branchId } = await requireBranchStaff(request);
     const body = await readPayload(request);
     if (body === null || typeof body !== 'object' || !('csv' in body) || typeof body.csv !== 'string'
       || !('mode' in body) || (body.mode !== 'preview' && body.mode !== 'apply')) {
       throw new DemoError('Selecciona un archivo CSV y una acción válida.');
     }
-    return reply(await importMembersFromCsv(body.csv, body.mode));
+    return reply(await importMembersFromCsv(body.csv, body.mode, branchId));
   } catch (error) {
     if (error instanceof DemoError || error instanceof MemberCsvError || error instanceof StaffAuthError) {
       return reply({ error: error.message }, error.status);

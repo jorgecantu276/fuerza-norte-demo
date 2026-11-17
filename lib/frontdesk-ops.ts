@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { defaultBranchId } from './branch-schema';
 import { DemoError, getDemoState } from './domain';
 import { calendarDate, expirationAfterPaidThroughDate, paidThroughDate, shiftDays } from './domain-calendar';
 import { transact, type DatabaseSession } from './storage';
 
 const gym = 'matamoros-demo';
-const branch = 'matamoros-centro';
+
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const dayMilliseconds = 86_400_000;
 
@@ -46,14 +47,17 @@ function normalizePhone(value: unknown) {
   return phone;
 }
 
-export async function setRenewalPhone(input: Record<string, unknown>) {
+export async function setRenewalPhone(input: Record<string, unknown>, branchId = defaultBranchId) {
   const memberId = identifier(input.memberId);
   const phone = normalizePhone(input.phone);
   return branchTransaction(true, async (db) => {
-    const [member] = await db.query<{ id: string }>(
-      'SELECT id FROM demo_members WHERE gym_id = $1 AND branch_id = $2 AND id = $3', [gym, branch, memberId],
+    const [member] = await db.query<{ id: string; phone: string | null }>(
+      'SELECT m.id, c.phone FROM demo_members m LEFT JOIN demo_member_contacts c ON c.gym_id = m.gym_id AND c.member_id = m.id WHERE m.gym_id = $1 AND m.branch_id = $2 AND m.id = $3', [gym, branchId, memberId],
     );
     if (!member) throw new DemoError('No encontramos a este socio.', 404);
+    if (member.phone !== phone) {
+      await db.query('DELETE FROM demo_whatsapp_consents WHERE gym_id = $1 AND member_id = $2', [gym, member.id]);
+    }
     if (phone === null) {
       await db.query('DELETE FROM demo_member_contacts WHERE gym_id = $1 AND member_id = $2', [gym, member.id]);
     } else {
@@ -65,7 +69,7 @@ export async function setRenewalPhone(input: Record<string, unknown>) {
   });
 }
 
-export function listRenewals() {
+export function listRenewals(branchId = defaultBranchId) {
   return branchTransaction(false, async (db, clockDays) => {
     const now = shiftDays(new Date(), clockDays);
     const today = Date.parse(calendarDate(now));
@@ -78,7 +82,7 @@ export function listRenewals() {
       FROM demo_members m
       LEFT JOIN demo_member_contacts c ON c.gym_id = m.gym_id AND c.member_id = m.id
       WHERE m.gym_id = $1 AND m.branch_id = $2 AND m.approved AND m.paid_through <= $3
-      ORDER BY m.paid_through, m.name, m.id`, [gym, branch, horizon.toISOString()]);
+      ORDER BY m.paid_through, m.name, m.id`, [gym, branchId, horizon.toISOString()]);
 
     return {
       items: rows.map(({ id, name, email, phone, paid_through }) => {
@@ -105,7 +109,7 @@ interface Shift {
   snapshot: CashSnapshot | null;
 }
 
-async function cashSnapshot(db: DatabaseSession, id: string): Promise<CashSnapshot> {
+async function cashSnapshot(db: DatabaseSession, id: string, branchId: string): Promise<CashSnapshot> {
   const [sums] = await db.query<Record<keyof CashTotals | 'unapplied', string>>(`
     SELECT
       COALESCE(SUM(amount) FILTER (WHERE applied AND method = 'cash'), 0)::text AS cash,
@@ -113,7 +117,7 @@ async function cashSnapshot(db: DatabaseSession, id: string): Promise<CashSnapsh
       COALESCE(SUM(amount) FILTER (WHERE applied AND method = 'terminal'), 0)::text AS terminal,
       COALESCE(SUM(amount) FILTER (WHERE applied AND method NOT IN ('cash', 'transfer', 'terminal')), 0)::text AS online,
       COALESCE(SUM(amount) FILTER (WHERE NOT applied), 0)::text AS unapplied
-    FROM demo_payments WHERE cash_shift_id = $1 AND gym_id = $2 AND branch_id = $3`, [id, gym, branch]);
+    FROM demo_payments WHERE cash_shift_id = $1 AND gym_id = $2 AND branch_id = $3`, [id, gym, branchId]);
   return {
     totals: {
       cash: Number(sums.cash), transfer: Number(sums.transfer), terminal: Number(sums.terminal), online: Number(sums.online),
@@ -132,14 +136,14 @@ function shiftSummary(shift: Shift, snapshot: CashSnapshot) {
   };
 }
 
-async function cashState(db: DatabaseSession) {
+async function cashState(db: DatabaseSession, branchId: string) {
   const shifts = await db.query<Shift>(`
     SELECT id, opened_at, opening_amount, closed_at, counted_amount, snapshot
     FROM demo_cash_shifts WHERE gym_id = $1 AND branch_id = $2
-    ORDER BY closed_at DESC NULLS FIRST, id DESC LIMIT 21`, [gym, branch]);
+    ORDER BY closed_at DESC NULLS FIRST, id DESC LIMIT 21`, [gym, branchId]);
   const active = shifts.find((shift) => shift.closed_at === null);
   return {
-    open: active ? shiftSummary(active, await cashSnapshot(db, active.id)) : null,
+    open: active ? shiftSummary(active, await cashSnapshot(db, active.id, branchId)) : null,
     history: shifts.flatMap((shift) => {
       if (shift.closed_at === null || shift.counted_amount === null || shift.snapshot === null) return [];
       const summary = shiftSummary(shift, shift.snapshot);
@@ -153,8 +157,8 @@ async function cashState(db: DatabaseSession) {
   };
 }
 
-export function getCashState() {
-  return branchTransaction(false, cashState);
+export function getCashState(branchId = defaultBranchId) {
+  return branchTransaction(false, (db) => cashState(db, branchId));
 }
 
 function cents(value: unknown) {
@@ -164,18 +168,18 @@ function cents(value: unknown) {
   return value;
 }
 
-export function changeCashShift(input: Record<string, unknown>, staffId: string) {
+export function changeCashShift(input: Record<string, unknown>, staffId: string, branchId = defaultBranchId) {
   if (input.action === 'open') {
     const openingAmount = cents(input.openingAmount);
     return branchTransaction(true, async (db) => {
       const [open] = await db.query<{ id: string }>(
-        'SELECT id FROM demo_cash_shifts WHERE gym_id = $1 AND branch_id = $2 AND closed_at IS NULL', [gym, branch],
+        'SELECT id FROM demo_cash_shifts WHERE gym_id = $1 AND branch_id = $2 AND closed_at IS NULL', [gym, branchId],
       );
       if (open) throw new DemoError('La caja ya está abierta.', 409);
       await db.query(`
         INSERT INTO demo_cash_shifts (id, gym_id, branch_id, opened_by, opening_amount) VALUES ($1, $2, $3, $4, $5)`,
-      [randomUUID(), gym, branch, staffId, openingAmount]);
-      return cashState(db);
+      [randomUUID(), gym, branchId, staffId, openingAmount]);
+      return cashState(db, branchId);
     });
   }
   if (input.action !== 'close') throw new DemoError('Elige abrir o cerrar la caja.');
@@ -185,19 +189,19 @@ export function changeCashShift(input: Record<string, unknown>, staffId: string)
   return branchTransaction(true, async (db) => {
     const [shift] = await db.query<{ closed_at: Date | string | null; counted_amount: number | null }>(
       'SELECT closed_at, counted_amount FROM demo_cash_shifts WHERE id = $1 AND gym_id = $2 AND branch_id = $3',
-      [shiftId, gym, branch],
+      [shiftId, gym, branchId],
     );
     if (!shift) throw new DemoError('Actualiza la página para abrir la caja actual.', 409);
     if (shift.closed_at !== null) {
       if (shift.counted_amount !== countedAmount) throw new DemoError('Este corte ya está cerrado.', 409);
-      return cashState(db);
+      return cashState(db, branchId);
     }
 
-    const snapshot = await cashSnapshot(db, shiftId);
+    const snapshot = await cashSnapshot(db, shiftId, branchId);
     await db.query(`
       UPDATE demo_cash_shifts
       SET closed_at = clock_timestamp(), closed_by = $4, counted_amount = $5, snapshot = $6::jsonb
-      WHERE id = $1 AND gym_id = $2 AND branch_id = $3`, [shiftId, gym, branch, staffId, countedAmount, JSON.stringify(snapshot)]);
-    return cashState(db);
+      WHERE id = $1 AND gym_id = $2 AND branch_id = $3`, [shiftId, gym, branchId, staffId, countedAmount, JSON.stringify(snapshot)]);
+    return cashState(db, branchId);
   });
 }

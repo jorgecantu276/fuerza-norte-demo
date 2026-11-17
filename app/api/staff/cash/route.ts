@@ -1,14 +1,15 @@
 import { changeCashShift, getCashState } from '@/lib/frontdesk-ops';
 import { memberApiError, privateJson } from '@/lib/member-api';
-import { getStaff, readStaffJson } from '@/lib/staff-auth';
+import { readStaffJson } from '@/lib/staff-auth';
+import { requireBranchStaff } from '@/lib/branch-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
   try {
-    if (!await getStaff(request)) return privateJson({ error: 'Inicia sesión para consultar la caja.' }, 401);
-    return privateJson(await getCashState());
+    const { branchId } = await requireBranchStaff(request);
+    return privateJson(await getCashState(branchId));
   } catch (error) {
     return memberApiError(error);
   }
@@ -16,9 +17,8 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const staff = await getStaff(request);
-    if (!staff) return privateJson({ error: 'Inicia sesión para operar la caja.' }, 401);
-    return privateJson(await changeCashShift(await readStaffJson(request), staff.id));
+    const { staff, branchId } = await requireBranchStaff(request);
+    return privateJson(await changeCashShift(await readStaffJson(request), staff.id, branchId));
   } catch (error) {
     return memberApiError(error);
   }

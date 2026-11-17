@@ -1,13 +1,13 @@
 import { recentCheckIns, redeemCheckInCode } from '../../../../lib/check-in';
 import { memberApiError, memberRequestBody, privateJson } from '../../../../lib/member-api';
-import { getStaff } from '../../../../lib/staff-auth';
+import { requireBranchStaff } from '../../../../lib/branch-access';
 
 export const runtime = 'nodejs';
 
 export async function GET(request: Request) {
   try {
-    if (!await getStaff(request)) return privateJson({ error: 'Inicia sesión para ver las entradas.' }, 401);
-    return privateJson(await recentCheckIns());
+    const { branchId } = await requireBranchStaff(request);
+    return privateJson(await recentCheckIns(branchId));
   } catch (error) {
     return memberApiError(error);
   }
@@ -15,10 +15,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const staff = await getStaff(request);
-    if (!staff) return privateJson({ error: 'Inicia sesión para registrar entradas.' }, 401);
+    const { staff, branchId } = await requireBranchStaff(request);
     const { code } = await memberRequestBody(request);
-    return privateJson(await redeemCheckInCode(code, staff.id));
+    return privateJson(await redeemCheckInCode(code, staff.id, branchId));
   } catch (error) {
     return memberApiError(error);
   }

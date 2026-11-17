@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { transact } from './storage';
 
 const gym = 'matamoros-demo';
-const branch = 'matamoros-centro';
+import { defaultBranchId } from './branch-schema';
 const memberCookie = 'fuerzanorte_member';
 const lifetimeSeconds = 7 * 24 * 60 * 60;
 const tokenFormat = /^[A-Za-z0-9_-]{43}$/;
@@ -12,7 +12,7 @@ function hash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
 
-export async function createMemberLink(memberId: unknown) {
+export async function createMemberLink(memberId: unknown, branchId = defaultBranchId) {
   if (typeof memberId !== 'string' || !memberIdFormat.test(memberId)) return null;
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + lifetimeSeconds * 1000).toISOString();
@@ -22,7 +22,7 @@ export async function createMemberLink(memberId: unknown) {
       'INSERT INTO demo_member_links (token_hash, gym_id, member_id, expires_at) '
       + 'SELECT $1, gym_id, id, $2 FROM demo_members WHERE gym_id = $3 AND branch_id = $4 AND id = $5 '
       + 'RETURNING member_id',
-      [hash(token), expiresAt, gym, branch, memberId],
+      [hash(token), expiresAt, gym, branchId, memberId],
     );
   });
   return rows.length ? '/?vista=socio&acceso=' + token : null;
