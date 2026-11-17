@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: gym-membership-demo
+    runtime: node
+    region: ohio
+    plan: starter
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.14.1
+      - key: DATABASE_URL
+        sync: false
+      - key: DEMO_ACCESS_TOKEN
+        generateValue: true
+      - key: APP_BASE_URL
+        sync: false
