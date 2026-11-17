@@ -1,4 +1,5 @@
 const { strict: assert } = require('node:assert');
+const iosOnly = process.argv.includes('--ios');
 
 function publicHttps(name) {
   const value = process.env[name];
@@ -11,8 +12,10 @@ function publicHttps(name) {
 }
 
 for (const name of ['EXPO_PUBLIC_API_URL', 'EXPO_PUBLIC_PRIVACY_URL', 'EXPO_PUBLIC_SUPPORT_URL']) publicHttps(name);
-assert.match(process.env.EXPO_PUBLIC_EAS_PROJECT_ID ?? '', /^[0-9a-f-]{36}$/i, 'Link the project to your Expo account.');
-for (const name of ['APP_IOS_BUNDLE_ID', 'APP_ANDROID_PACKAGE']) {
+if (process.env.EXPO_PUBLIC_EAS_PROJECT_ID) {
+  assert.match(process.env.EXPO_PUBLIC_EAS_PROJECT_ID, /^[0-9a-f-]{36}$/i, 'The Expo project override must be a valid project ID.');
+}
+for (const name of iosOnly ? ['APP_IOS_BUNDLE_ID'] : ['APP_IOS_BUNDLE_ID', 'APP_ANDROID_PACKAGE']) {
   assert.match(process.env[name] ?? '', /^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z][a-zA-Z0-9]*){2,}$/, `Confirm ${name} before registering the app.`);
 }
 console.log('Release addresses and identifiers are configured. Complete store review and real-device validation before submission.');

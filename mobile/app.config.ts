@@ -2,6 +2,7 @@ import type { ExpoConfig } from 'expo/config';
 
 const config: ExpoConfig = {
   name: 'Fuerza Norte',
+  owner: 'servicios-digitales-frontera',
   slug: 'fuerza-norte-socios',
   version: '1.0.0',
   scheme: 'fuerza-norte',
@@ -23,7 +24,7 @@ const config: ExpoConfig = {
   },
   plugins: ['expo-secure-store', 'expo-web-browser', 'expo-font'],
   extra: {
-    ...(process.env.EXPO_PUBLIC_EAS_PROJECT_ID ? { eas: { projectId: process.env.EXPO_PUBLIC_EAS_PROJECT_ID } } : {}),
+    eas: { projectId: process.env.EXPO_PUBLIC_EAS_PROJECT_ID || '7257ce90-1e28-4ea3-bd77-498aa9acd117' },
   },
 };
 
