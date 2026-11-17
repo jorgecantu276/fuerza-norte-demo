@@ -18,6 +18,7 @@ const sources = [
   'app/pilot-panels.tsx',
   'app/class-panels.tsx',
   'app/spei-panel.tsx',
+  'app/desk-checkout.tsx',
   'app/whatsapp-settings.tsx',
   'app/layout.tsx',
   'app/api/checkout/route.ts',

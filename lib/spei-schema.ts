@@ -1,18 +1,4 @@
 export const speiSchema = `
-  DO $migration$
-  BEGIN
-    IF NOT EXISTS (
-      SELECT 1 FROM pg_constraint WHERE conrelid = 'demo_payments'::regclass
-      AND conname = 'demo_payments_method_check'
-      AND pg_get_constraintdef(oid) LIKE '%spei%'
-    ) THEN
-      ALTER TABLE demo_payments DROP CONSTRAINT IF EXISTS demo_payments_method_check;
-      ALTER TABLE demo_payments ADD CONSTRAINT demo_payments_method_check
-        CHECK (method IN ('cash','transfer','terminal','online_demo','stripe','mercadopago','spei'));
-    END IF;
-  END
-  $migration$;
-
   CREATE TABLE IF NOT EXISTS demo_spei_orders (
     id uuid PRIMARY KEY,
     gym_id text NOT NULL,

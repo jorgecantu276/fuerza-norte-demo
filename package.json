@@ -16,7 +16,10 @@
     "test:spei": "node --test tests/spei.test.cjs",
     "test:whatsapp": "node --test tests/whatsapp.test.cjs",
     "test:classes": "node --test tests/classes.test.mjs",
-    "test:branches": "node --test tests/branches.test.mjs"
+    "test:branches": "node --test tests/branches.test.mjs",
+    "test:clip": "node --test tests/clip.test.cjs",
+    "test:point": "node --test tests/point.test.cjs",
+    "test:desk-terminal": "node --test tests/desk-terminal.test.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.16",

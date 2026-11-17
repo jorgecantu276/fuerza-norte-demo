@@ -33,6 +33,7 @@ Abre http://127.0.0.1:3000 e inicia sesión. El primer inicio de sesión válido
 - **Cobros → Renovaciones.** Consulta membresías vencidas y las que vencen en los próximos siete días. Recepción puede abrir WhatsApp con un borrador y el enlace del socio. Con WhatsApp Business configurado, puede registrar el consentimiento para enviar avisos automáticos.
 - **Incidencias de pago.** Revisa cobros fallidos, disputas, reembolsos notificados y pagos que llegaron sin extender la vigencia. Un administrador puede marcar la incidencia como revisada. La revisión conserva el movimiento original.
 - **Corte de caja.** Abre el turno con un fondo, registra los cobros y compara el efectivo esperado con el conteo. Transferencias, terminal y cobros en línea aparecen por separado. El cierre guarda los totales del turno.
+- **Cobro de membresía en terminal.** En la ficha del socio, elige Clip o Mercado Pago Point y selecciona **Enviar a la terminal**. El monto se toma de la mensualidad. Completa el cobro en el lector y selecciona **Consultar pago** para ver el resultado. Si cierras la ficha, al volver puedes consultar el cobro pendiente. La confirmación del proveedor registra el pago y actualiza la vigencia, incluso si la ficha está cerrada. Para registrar un cobro que ya se hizo por separado, usa **Terminal manual**.
 - **Entrada por QR.** Un socio aprobado, vigente y con huella simulada registrada puede generar un QR de un solo uso que dura 90 segundos. Recepción lo lee con un escáner que escribe como teclado o pega el código. El acceso por huella permanece en el simulador.
 
 ## Hospedaje de la demo
@@ -48,6 +49,20 @@ Configura `STRIPE_SECRET_KEY` con una clave de prueba y `STRIPE_WEBHOOK_SECRET` 
 ### Mercado Pago Checkout Pro de prueba
 
 Configura una cuenta de vendedor de prueba de México con `MERCADOPAGO_TEST_ACCESS_TOKEN`, `MERCADOPAGO_TEST_SELLER_ID` y `MERCADOPAGO_WEBHOOK_SECRET`. Usa `APP_BASE_URL` con el origen HTTPS de la demo y configura las notificaciones de **Payments** en `/api/mercadopago/webhook`. El portal permite pagos únicos en MXN. La confirmación consulta el pago en Mercado Pago y valida que pertenezca a la cuenta de prueba y al intento correspondiente.
+
+### Clip PinPad
+
+Clip debe instalar y activar la app PinPad en una terminal compatible, como Total 3, Ultra, Clip PinPad o Clip Stand 2. Para habilitar cobros, configura `CLIP_PINPAD_LIVE_ENABLED=true`, `CLIP_PINPAD_BASIC_TOKEN` con el token Basic del comercio, `CLIP_PINPAD_TERMINALS` con un mapa JSON que asigne un número de serie distinto a cada sucursal, y `CLIP_PINPAD_WEBHOOK_SECRET` con un secreto propio. Puedes consultar el ID de la sucursal en `GET /api/staff/branches` con una sesión de administración.
+
+Configura `APP_BASE_URL` con el origen HTTPS. Cada solicitud proporciona a Clip la URL de notificación para ese cobro. La aplicación verifica el resultado consultando el pago directamente en Clip. PinPad opera en producción, por lo que las pruebas automatizadas usan respuestas simuladas. Consulta la [guía de Clip PinPad](https://developer.clip.mx/reference/introducci%C3%B3n-a-la-api-de-pinpad).
+
+### Mercado Pago Point
+
+Para una prueba con Mercado Pago, configura `MERCADOPAGO_POINT_TEST_ACCESS_TOKEN` y `MERCADOPAGO_POINT_TEST_SELLER_ID` con el vendedor de prueba. Usa `MERCADOPAGO_POINT_TERMINAL_ID` con la terminal virtual de la cuenta, por ejemplo `NEWLAND_N950__SBX0000001`, y define `MERCADOPAGO_POINT_BRANCH_ID` si la terminal pertenece a otra sucursal. Para una terminal física, vincúlala a la caja del comercio mexicano, activa el modo PDV, confirma el ID y selecciona las variables de producción con `MERCADOPAGO_POINT_LIVE_ENABLED=true`.
+
+En **Tus integraciones**, registra el evento **Order (Mercado Pago)** con la URL HTTPS `/api/point/webhook` y guarda su clave como `MERCADOPAGO_POINT_WEBHOOK_SECRET`. La aplicación verifica la firma y consulta la orden antes de renovar la membresía. Consulta la [prueba oficial de Point](https://www.mercadopago.com.mx/developers/es/docs/mp-point/integration-test) y la [configuración de la terminal](https://www.mercadopago.com.mx/developers/es/docs/mp-point/configure-terminal).
+
+Un cobro con resultado pendiente se verifica antes de enviar otro al mismo socio o a la misma terminal. Si la terminal pierde conexión, reconéctala y consulta el resultado en la ficha del socio. Si el estado persiste, compara el comprobante con el panel del proveedor y consulta a su soporte. Confirma los cobros pendientes antes de cambiar las credenciales o el lector configurado. El corte suma el pago al turno abierto al momento de la confirmación. Si no hay turno abierto, queda en el historial de pagos.
 
 ### SPEI referenciado con Openpay de prueba
 
@@ -72,13 +87,23 @@ npm run test:branches
 npm run test:mercadopago
 npm run test:spei
 npm run test:whatsapp
+npm run test:clip
+npm run test:point
 ```
 
 Las pruebas HTTP requieren una instancia local en ejecución sobre una base desechable. Usa `DEMO_DATA_DIR` al iniciar la app para crear una base aislada. Indica `GYM_TEST_URL` con el origen local y `GYM_TEST_STAFF_EMAIL` y `GYM_TEST_STAFF_PASSWORD` con los datos del administrador de prueba.
 
 Ejecuta `npm run test:stripe` contra una instancia de prueba iniciada con `STRIPE_SECRET_KEY=sk_test_local_integration_fixture` y `STRIPE_WEBHOOK_SECRET=whsec_local_integration_fixture`. Estos valores permiten verificar las firmas de eventos sintéticos. Para abrir el checkout de Stripe necesitas credenciales válidas de Sandbox.
 
-Las pruebas de Mercado Pago, SPEI y WhatsApp usan bases desechables y respuestas simuladas. Ejecuta las pruebas HTTP en secuencia sobre una base nueva. Deja las pruebas de clases y sucursales para el final porque crean sucursales adicionales.
+Las pruebas de Mercado Pago, SPEI, WhatsApp, Clip y Point usan bases desechables y respuestas simuladas. Ejecuta las pruebas HTTP en secuencia sobre una base nueva. Deja las pruebas de clases y sucursales para el final porque crean sucursales adicionales.
+
+### Prueba HTTP de terminales
+
+Inicia otra instancia local sobre una base desechable. Configura `NODE_OPTIONS=--require=./tests/desk-terminal-provider-fixture.cjs` solo en el proceso del servidor y asigna `GYM_TEST_DESK_APPROVAL_FILE` a un archivo temporal que contenga `waiting`. Configura `APP_BASE_URL=https://gym-fixture.example` y `RENDER_EXTERNAL_URL` con el origen local del servidor para que la autenticación acepte ese origen.
+
+Usa valores de prueba para ambos proveedores. Para Clip, activa `CLIP_PINPAD_LIVE_ENABLED=true`, codifica `fixture-clip-key:fixture-clip-secret` en Base64 como token, asigna `P8220724000042` a `matamoros-centro` en el mapa JSON y usa el secreto `desk-terminal-clip-fixture-secret-long`. Para Point usa `APP_USR-gym-local-fixture`, vendedor `631920042`, terminal `NEWLAND_N950__SBX0000001` y secreto `desk-terminal-point-fixture-secret`, con el modo de producción desactivado. El simulador intercepta las solicitudes a los dos proveedores.
+
+En otra terminal, configura el mismo `GYM_TEST_DESK_APPROVAL_FILE`, el origen local en `GYM_TEST_URL` y las credenciales de prueba `GYM_TEST_STAFF_*`. Ejecuta `npm run test:desk-terminal`.
 
 ### Prueba de carga local
 
@@ -95,7 +120,7 @@ La [revisión opcional de textos](tools/copy-qa/README.md) usa un modelo multili
 | Demo hospedada y pruebas de Stripe Sandbox | Proyecto Supabase, cuenta Render y credenciales de Stripe de prueba | Recorrer alta, cobro, confirmación y acceso desde dos dispositivos. |
 | Gestión de cuentas para el piloto | Recuperación de contraseñas y aislamiento entre gimnasios | Recuperar una cuenta de prueba y verificar que cada negocio solo puede ver y modificar sus propios registros. |
 | Cobros en producción y tarjetas de EE. UU. | Cuenta mexicana del gimnasio y autorización para pruebas reales | Confirmar un cobro inicial y una renovación automáticos en MXN con tarjetas emitidas en EE. UU. |
-| Clip y Mercado Pago Point | Cuentas y terminales del gimnasio | Verificar cobros y conciliación para cada cuenta. |
+| Validación en terminal física | PinPad activado por Clip y Point vinculada en modo PDV, con credenciales y autorización para un cobro real | Confirmar un cobro por terminal en MXN y comprobar el asiento en caja y la vigencia del socio. |
 | Verificación de SPEI y WhatsApp | Openpay de prueba, plantilla aprobada y tarea programada | Confirmar un pago SPEI de prueba y recibir un recordatorio en un número con consentimiento. |
 | Domiciliación con día fijo | Política del primer cobro, prorrateo y reintentos | Cubrir fechas cortas, cambios de plan, pagos manuales y fallas de renovación. |
 | Cambios de base de datos | Migraciones versionadas de PostgreSQL | Actualizar una base existente sin perder altas, pagos ni permisos. |

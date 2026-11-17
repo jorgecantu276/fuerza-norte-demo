@@ -114,8 +114,8 @@ async function cashSnapshot(db: DatabaseSession, id: string, branchId: string): 
     SELECT
       COALESCE(SUM(amount) FILTER (WHERE applied AND method = 'cash'), 0)::text AS cash,
       COALESCE(SUM(amount) FILTER (WHERE applied AND method = 'transfer'), 0)::text AS transfer,
-      COALESCE(SUM(amount) FILTER (WHERE applied AND method = 'terminal'), 0)::text AS terminal,
-      COALESCE(SUM(amount) FILTER (WHERE applied AND method NOT IN ('cash', 'transfer', 'terminal')), 0)::text AS online,
+      COALESCE(SUM(amount) FILTER (WHERE applied AND method IN ('terminal', 'clip', 'mercadopago_point')), 0)::text AS terminal,
+      COALESCE(SUM(amount) FILTER (WHERE applied AND method IN ('online_demo', 'stripe', 'mercadopago', 'spei')), 0)::text AS online,
       COALESCE(SUM(amount) FILTER (WHERE NOT applied), 0)::text AS unapplied
     FROM demo_payments WHERE cash_shift_id = $1 AND gym_id = $2 AND branch_id = $3`, [id, gym, branchId]);
   return {

@@ -1,6 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DemoError, recordProviderPayment } from './domain';
-import { transact } from './storage';
+import { transact, type DatabaseSession } from './storage';
 
 import { defaultBranchId } from './branch-schema';
 
@@ -227,10 +227,10 @@ export async function recordPaymentIssue(issue: {
   amount: number;
   detail: string;
   createdAt?: Date;
-}) {
+}, session?: DatabaseSession) {
   if (!Number.isSafeInteger(issue.amount) || issue.amount <= 0 || issue.amount > 2_147_483_647) return;
   if (!uuid.test(issue.memberId)) return;
-  await transact(async (db) => {
+  const insert = async (db: DatabaseSession) => {
     await db.query('SELECT id FROM demo_gyms WHERE id = $1 FOR UPDATE', [gym]);
     await db.query(
       'INSERT INTO demo_payment_issues (gym_id,id,kind,member_id,amount,created_at,detail) '
@@ -242,7 +242,8 @@ export async function recordPaymentIssue(issue: {
       [gym, issue.id, issue.kind, issue.memberId, issue.amount, (issue.createdAt ?? new Date()).toISOString(), issue.detail,
         issue.skipIfPaymentReference ?? null],
     );
-  });
+  };
+  await (session ? insert(session) : transact(insert));
 }
 
 export async function getPaymentIssues(branchId = defaultBranchId) {

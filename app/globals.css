@@ -170,6 +170,8 @@ label > input, label > select, label > .select-wrap { margin-top: 5px; }
 dt { color: var(--muted); font-size: 12px; }
 dd { font-size: 12px; font-weight: 650; text-align: right; }
 .detail-card > .button { width: 100%; }
+.desk-checkout { display: grid; gap: 6px; padding-top: 4px; }
+.desk-payment-status { font-size: 12px; }
 .payment-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .payment-fields select { font-size: 12px; padding-inline: 6px; }
 .payment-fields button { padding-inline: 8px; font-size: 12px; }

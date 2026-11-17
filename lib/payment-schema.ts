@@ -4,14 +4,25 @@ export const paymentSchema = `
     IF NOT EXISTS (
       SELECT 1 FROM pg_constraint WHERE conrelid = 'demo_payments'::regclass
       AND conname = 'demo_payments_method_check'
-      AND pg_get_constraintdef(oid) LIKE '%mercadopago%'
+      AND pg_get_constraintdef(oid) LIKE '%mercadopago_point%'
     ) THEN
       ALTER TABLE demo_payments DROP CONSTRAINT IF EXISTS demo_payments_method_check;
       ALTER TABLE demo_payments ADD CONSTRAINT demo_payments_method_check
-        CHECK (method IN ('cash','transfer','terminal','online_demo','stripe','mercadopago'));
+        CHECK (method IN ('cash','transfer','terminal','online_demo','stripe','mercadopago','spei','clip','mercadopago_point'));
     END IF;
   END
   $migration$;
+
+  CREATE TABLE IF NOT EXISTS demo_desk_terminal_claims (
+    gym_id text NOT NULL,
+    branch_id text NOT NULL,
+    member_id uuid NOT NULL,
+    provider text NOT NULL CHECK (provider IN ('clip','mercadopago_point')),
+    attempt_id uuid NOT NULL,
+    PRIMARY KEY (gym_id, member_id),
+    FOREIGN KEY (gym_id, branch_id) REFERENCES demo_branches (gym_id, id),
+    FOREIGN KEY (gym_id, member_id) REFERENCES demo_members (gym_id, id) ON DELETE CASCADE
+  );
 
   CREATE TABLE IF NOT EXISTS demo_payment_attempts (
     id uuid PRIMARY KEY,

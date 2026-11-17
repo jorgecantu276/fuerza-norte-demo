@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defaultBranchId } from './branch-schema';
+import { ensureNoDeskTerminal, type DeskTerminalProvider } from './desk-terminal';
 import { fixedEnd, localDay, paidThroughDate, rollingEnd, sameLocalDate, shiftDays } from './domain-calendar';
 import { normalizeMemberEmail, normalizeMemberName, parseMemberCsv, type MemberImportRow } from './member-import';
 import { transact, type DatabaseSession } from './storage';
@@ -11,6 +12,7 @@ const dayPassPrice = 12_000;
 const deskMethods = ['cash', 'transfer', 'terminal', 'online_demo'] as const;
 const memberIdFormat = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type DeskMethod = typeof deskMethods[number];
+type PaymentProvider = 'stripe' | 'mercadopago' | 'spei' | DeskTerminalProvider;
 type Billing = 'rolling' | 'fixed';
 type MemberStatus = 'pending' | 'approved' | 'active' | 'expired';
 type Timestamp = Date | string;
@@ -244,7 +246,7 @@ async function scan(db: DatabaseSession, branchId: string, member: Member, now: 
 
 async function addPayment(db: DatabaseSession, branchId: string, payment: {
   memberId?: string; passId?: string; providerReference?: string; amount: number;
-  method: DeskMethod | 'stripe' | 'mercadopago' | 'spei'; now: Date; applied?: boolean;
+  method: DeskMethod | PaymentProvider; now: Date; applied?: boolean;
 }) {
   await db.query(`
     INSERT INTO demo_payments (gym_id, branch_id, id, member_id, pass_id, provider_reference, amount, method, created_at, applied, cash_shift_id)
@@ -273,6 +275,7 @@ async function updatePaidThrough(db: DatabaseSession, branchId: string, memberId
 
 async function recordDeskPayment(context: ActionContext, member: Member, method: DeskMethod) {
   if (!member.approved) throw new DemoError('La solicitud requiere aprobación antes del pago.', 409);
+  await ensureNoDeskTerminal(context.db, member.branch_id, member.id);
   const { expiry, anchor } = localExpiry(context, member);
   await addPayment(context.db, member.branch_id, { memberId: member.id, amount: context.settings.price, method, now: context.now });
   await updatePaidThrough(context.db, member.branch_id, member.id, expiry, anchor);
@@ -325,6 +328,7 @@ async function runAction(context: ActionContext, body: Record<string, unknown>) 
       if (body.online) await syncAccess(db, branchId);
       break;
     case 'reset':
+      await ensureNoDeskTerminal(db, branchId);
       await db.query('DELETE FROM demo_members WHERE gym_id = $1 AND branch_id = $2', [gym, branchId]);
       await db.query('DELETE FROM demo_passes WHERE gym_id = $1 AND branch_id = $2', [gym, branchId]);
       await db.query('DELETE FROM demo_cash_shifts WHERE gym_id = $1 AND branch_id = $2', [gym, branchId]);
@@ -488,10 +492,10 @@ export async function recordProviderPayment(payment: {
   memberId: string;
   providerReference: string;
   amount: number;
-  provider?: 'stripe' | 'mercadopago' | 'spei';
+  provider?: PaymentProvider;
   paidThrough?: string;
   expectedPaidThrough?: string | null;
-}): Promise<ProviderPaymentResult> {
+}, session?: DatabaseSession): Promise<ProviderPaymentResult> {
   const { memberId } = payment;
   if (!memberIdFormat.test(memberId)) return { ignored: 'missing_member' };
   if (typeof payment.providerReference !== 'string' || payment.providerReference.length === 0 || payment.providerReference.length > 300) {
@@ -500,7 +504,7 @@ export async function recordProviderPayment(payment: {
   const invoiceEnd = payment.paidThrough === undefined ? null : new Date(payment.paidThrough);
   if (invoiceEnd && !Number.isFinite(invoiceEnd.valueOf())) throw new DemoError('La vigencia del pago no es válida.');
 
-  return transact<ProviderPaymentResult>(async (db) => {
+  async function record(db: DatabaseSession): Promise<ProviderPaymentResult> {
     const context = await prepare(db);
     const [previous] = await db.query<{ applied: boolean }>(
       'SELECT applied FROM demo_payments WHERE gym_id = $1 AND provider_reference = $2', [gym, payment.providerReference],
@@ -528,5 +532,7 @@ export async function recordProviderPayment(payment: {
     }
     if (applied) await updatePaidThrough(db, member.branch_id, memberId, expiry, anchor);
     return { duplicate: false, applied };
-  });
+  }
+
+  return session ? record(session) : transact(record);
 }

@@ -11,6 +11,7 @@ import { CashClosing, MemberQr, PaymentInbox, RenewalQueue, StaffQrCheckIn } fro
 import { MemberClasses, StaffClasses } from './class-panels';
 import WhatsAppSettings from './whatsapp-settings';
 import { SpeiPanel } from './spei-panel';
+import { DeskCheckout, PaymentMethod } from './desk-checkout';
 
 type Status = 'pending' | 'approved' | 'active' | 'expired';
 type Member = {
@@ -52,6 +53,7 @@ const statusLabels: Record<Status, string> = {
 const methodLabels: Record<string, string> = {
   cash: 'Efectivo', transfer: 'Transferencia', terminal: 'Terminal',
   online_demo: 'Pago simulado', stripe: 'Stripe', stripe_subscription: 'Stripe · recurrente', mercadopago: 'Mercado Pago', spei: 'SPEI',
+  clip: 'Clip', mercadopago_point: 'Mercado Pago Point',
 };
 const moneyFormat = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const dateFormat = new Intl.DateTimeFormat('es-MX', {
@@ -76,16 +78,6 @@ function StatusPill({ status }: { status: Status }) {
   return <span className={`status status-${status}`}><i />{statusLabels[status]}</span>;
 }
 
-function PaymentMethod({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  return (
-    <select value={value} onChange={(event) => onChange(event.target.value)} aria-label="Método de pago">
-      <option value="cash">Efectivo</option>
-      <option value="transfer">Transferencia</option>
-      <option value="terminal">Terminal</option>
-    </select>
-  );
-}
-
 export default function Home() {
   const [staff, setStaff] = useState<Staff | null | undefined>(undefined);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -97,7 +89,6 @@ export default function Home() {
   const [section, setSection] = useState<Section>('overview');
   const [memberId, setMemberId] = useState('');
   const [search, setSearch] = useState('');
-  const [method, setMethod] = useState('cash');
   const [passMethod, setPassMethod] = useState('cash');
   const [passName, setPassName] = useState('');
   const [signupName, setSignupName] = useState('');
@@ -572,10 +563,9 @@ export default function Home() {
       {member.status === 'pending' && <button className="button button-primary" disabled={busy} onClick={() => act('approve', { memberId: member.id }, 'Solicitud aprobada.')}><Check size={16} /> Aprobar solicitud</button>}
       {member.status !== 'pending' && !member.enrolled && <button className="button button-primary" disabled={busy} onClick={() => act('enroll', { memberId: member.id }, 'Huella simulada registrada.')}><Fingerprint size={17} /> Registrar huella simulada</button>}
       {memberReady && (
-        <div className="payment-fields">
-          <PaymentMethod value={method} onChange={setMethod} />
-          <button className="button button-primary" disabled={busy} onClick={() => act('pay', { memberId: member.id, method }, 'Pago registrado.')}><Plus size={16} /> Registrar pago</button>
-        </div>
+        <DeskCheckout key={member.id} memberId={member.id} amount={state.settings.price} busy={busy}
+          onManualPayment={(method) => void act('pay', { memberId: member.id, method }, 'Pago registrado.')}
+          onTerminalPayment={() => void load('staff')} />
       )}
       {member.status !== 'pending' && <button className="text-button copy-link" onClick={copyLink} disabled={busy}><Link2 size={16} /> Copiar enlace del socio</button>}
     </section>
