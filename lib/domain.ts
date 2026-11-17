@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defaultBranchId } from './branch-schema';
+import { recordCheckIn } from './check-in-records';
 import { ensureNoDeskTerminal, type DeskTerminalProvider } from './desk-terminal';
 import { fixedEnd, localDay, paidThroughDate, rollingEnd, sameLocalDate, shiftDays } from './domain-calendar';
 import { normalizeMemberEmail, normalizeMemberName, parseMemberCsv, type MemberImportRow } from './member-import';
@@ -292,7 +293,7 @@ async function signupMember({ db, now, branchId }: ActionContext, nameValue: unk
   return { memberId: member.id };
 }
 
-async function runAction(context: ActionContext, body: Record<string, unknown>) {
+async function runAction(context: ActionContext, body: Record<string, unknown>, staffId?: string) {
   const { db, now, settings, branchId } = context;
   switch (body.action) {
     case 'signup':
@@ -314,8 +315,12 @@ async function runAction(context: ActionContext, body: Record<string, unknown>) 
     case 'pay':
       await recordDeskPayment(context, await findMember(db, identifier(body.memberId), branchId), deskMethod(body.method));
       break;
-    case 'scan':
-      return scan(db, branchId, await findMember(db, identifier(body.memberId), branchId), now);
+    case 'scan': {
+      const member = await findMember(db, identifier(body.memberId), branchId);
+      const result = await scan(db, branchId, member, now);
+      if (result.allowed && staffId) await recordCheckIn(db, branchId, member.id, staffId, now, 'fingerprint');
+      return result;
+    }
     case 'advance': {
       const days = integer(body.days, 1, 365, 'Elige entre 1 y 365 días.');
       if (settings.clock_days + days > 3_650) throw new DemoError('Reinicia la demo para volver a la fecha actual.', 409);
@@ -476,11 +481,11 @@ function markExistingImports(rows: MemberImportRow[], existing: Set<string>) {
   }
 }
 
-export async function runDemoAction(input: unknown, branchId = defaultBranchId) {
+export async function runDemoAction(input: unknown, branchId = defaultBranchId, staffId?: string) {
   const body = object(input);
   return transact(async (db) => {
     const context = await prepare(db, 'FOR UPDATE', branchId);
-    const result = await runAction(context, body);
+    const result = await runAction(context, body, staffId);
     const changesSettings = body.action === 'advance' || body.action === 'reset' || body.action === 'settings';
     return { state: await publicState(db, branchId, changesSettings ? undefined : context.settings), result };
   });

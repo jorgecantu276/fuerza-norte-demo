@@ -1,6 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { demoGymId as gym } from './branch-schema';
-import { claimDeskTerminal, releaseDeskTerminal } from './desk-terminal';
+import { claimDeskTerminal, clipNeedsTerminal, releaseDeskTerminal } from './desk-terminal';
 import { DemoError, recordProviderPayment } from './domain';
 import { transact, type DatabaseSession } from './storage';
 
@@ -99,9 +99,8 @@ function cents(value: unknown) {
 }
 
 function view(attempt: Attempt) {
-  const unanswered = attempt.status === 'pending' && !attempt.provider_id
-    && new Date(attempt.created_at).valueOf() < Date.now() - 15_000;
-  const requiresTerminal = !attempt.finished_at && (unanswered || attempt.status === 'review');
+  const requiresTerminal = !attempt.finished_at
+    && clipNeedsTerminal(attempt.status, Boolean(attempt.provider_id), new Date(attempt.created_at));
   return {
     id: attempt.id, status: requiresTerminal ? 'pending' as const : attempt.status, amount: attempt.amount,
     ...(requiresTerminal ? { requiresTerminal } : {}),

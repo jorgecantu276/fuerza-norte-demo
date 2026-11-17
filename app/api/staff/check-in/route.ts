@@ -7,7 +7,11 @@ export const runtime = 'nodejs';
 export async function GET(request: Request) {
   try {
     const { branchId } = await requireBranchStaff(request);
-    return privateJson(await recentCheckIns(branchId));
+    const method = new URL(request.url).searchParams.get('method');
+    if (method !== null && method !== 'qr' && method !== 'fingerprint') {
+      return privateJson({ error: 'El método de entrada no es válido.' }, 400);
+    }
+    return privateJson(await recentCheckIns(branchId, method));
   } catch (error) {
     return memberApiError(error);
   }

@@ -343,7 +343,7 @@ type CheckInResult = { allowed: boolean; message: string; memberName?: string };
 type RecentCheckIn = { id: string; memberName: string; checkedInAt: string };
 
 export function StaffQrCheckIn() {
-  const { data, reload } = usePanelData<{ items: RecentCheckIn[] }>('/api/staff/check-in');
+  const { data, reload } = usePanelData<{ items: RecentCheckIn[] }>('/api/staff/check-in?method=qr');
   const input = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);

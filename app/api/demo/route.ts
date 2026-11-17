@@ -21,7 +21,7 @@ export async function POST(request: Request) {
     if (staff.role !== 'admin' && ['reset', 'settings', 'advance'].includes(String(input.action))) {
       return privateJson({ error: 'Solo un administrador puede realizar esta acción.' }, 403);
     }
-    return privateJson(await runDemoAction(input, branchId));
+    return privateJson(await runDemoAction(input, branchId, staff.id));
   } catch (error) {
     return memberApiError(error);
   }

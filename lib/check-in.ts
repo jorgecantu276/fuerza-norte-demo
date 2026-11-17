@@ -1,5 +1,6 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { defaultBranchId } from './branch-schema';
+import { recordCheckIn, type CheckInMethod } from './check-in-records';
 import { DemoError } from './domain';
 import { shiftDays } from './domain-calendar';
 import { transact, type DatabaseSession } from './storage';
@@ -75,22 +76,26 @@ export async function redeemCheckInCode(input: unknown, staffId: string, branchI
     const reason = checkEligibility(member, now);
     if (reason) return { allowed: false, message: reason, memberName: member.name };
 
-    await db.query(
-      'INSERT INTO demo_check_ins (id, gym_id, branch_id, member_id, staff_id, checked_in_at) VALUES ($1,$2,$3,$4,$5,$6)',
-      [randomUUID(), gym, branchId, member.id, staffId, now.toISOString()],
-    );
+    await recordCheckIn(db, branchId, member.id, staffId, now, 'qr');
     return { allowed: true, message: 'Entrada registrada', memberName: member.name };
   });
 }
 
-export async function recentCheckIns(branchId = defaultBranchId) {
-  const records = await transact((db) => db.query<{ id: string; member_name: string; checked_in_at: string | Date }>(
-    'SELECT c.id, m.name AS member_name, c.checked_in_at FROM demo_check_ins c '
+export async function recentCheckIns(branchId = defaultBranchId, method: CheckInMethod | null = null) {
+  const records = await transact((db) => db.query<{
+    id: string; member_id: string; member_name: string; checked_in_at: string | Date; method: CheckInMethod;
+  }>(
+    'SELECT c.id, c.member_id, m.name AS member_name, c.checked_in_at, c.method FROM demo_check_ins c '
     + 'JOIN demo_members m ON m.gym_id = c.gym_id AND m.id = c.member_id '
-    + 'WHERE c.gym_id = $1 AND c.branch_id = $2 ORDER BY c.checked_in_at DESC LIMIT 15',
-    [gym, branchId],
+    + 'WHERE c.gym_id = $1 AND c.branch_id = $2 AND ($3::text IS NULL OR c.method = $3) '
+    + 'ORDER BY c.checked_in_at DESC LIMIT 15',
+    [gym, branchId, method],
   ));
   return { items: records.map((record) => ({
-    id: record.id, memberName: record.member_name, checkedInAt: new Date(record.checked_in_at).toISOString(),
+    id: record.id,
+    memberId: record.member_id,
+    memberName: record.member_name,
+    checkedInAt: new Date(record.checked_in_at).toISOString(),
+    method: record.method,
   })) };
 }

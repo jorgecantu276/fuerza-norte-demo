@@ -24,7 +24,7 @@ async function json(path, options = {}, status = 200) {
   return body;
 }
 
-test('renewal queue, cash shifts, QR check-ins and payment exceptions', async () => {
+test('renewal queue, cash shifts, entry history and payment exceptions', async () => {
   for (const path of [paths.cash, paths.renewals, paths.scanCode, paths.issues]) {
     await json(path, {}, 401);
   }
@@ -80,12 +80,30 @@ test('renewal queue, cash shifts, QR check-ins and payment exceptions', async ()
   const checkIns = (await json(paths.scanCode, staff)).items;
   assert.equal(checkIns.length, 1);
   assert.equal(checkIns[0].memberName, active.name);
+  assert.equal(checkIns[0].memberId, active.id);
+  assert.equal(checkIns[0].method, 'qr');
+
+  assert.equal((await post(paths.demo, { action: 'scan', memberId: active.id })).result.allowed, true);
+  const afterFingerprint = (await json(paths.scanCode, staff)).items;
+  assert.equal(afterFingerprint.length, 2);
+  assert.equal(afterFingerprint.find(({ method }) => method === 'fingerprint')?.memberId, active.id);
+
+  for (let scan = 0; scan < 14; scan += 1) {
+    assert.equal((await post(paths.demo, { action: 'scan', memberId: active.id })).result.allowed, true);
+  }
+  const latestCheckIns = (await json(paths.scanCode, staff)).items;
+  assert.equal(latestCheckIns.length, 15);
+  assert.ok(latestCheckIns.every(({ method }) => method === 'fingerprint'));
+  assert.deepEqual((await json(`${paths.scanCode}?method=qr`, staff)).items, checkIns);
+  await json(`${paths.scanCode}?method=invalid`, staff, 400);
 
   const notEnrolled = state.members.find((member) => member.status === 'approved' && !member.enrolled);
   await json(paths.issueCode, { ...staff, body: { memberId: notEnrolled.id } }, 409);
   const beforeExpiration = await post(paths.issueCode, { memberId: active.id });
   await post(paths.demo, { action: 'advance', days: 90 });
   assert.equal((await post(paths.scanCode, { code: beforeExpiration.code })).allowed, false);
+  assert.equal((await post(paths.demo, { action: 'scan', memberId: active.id })).result.allowed, false);
+  assert.deepEqual((await json(paths.scanCode, staff)).items, latestCheckIns);
   await json(paths.issueCode, { ...staff, body: { memberId: active.id } }, 409);
 
   // Stripe is exercised with a signed synthetic event. Nothing is sent upstream.

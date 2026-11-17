@@ -12,6 +12,7 @@ const paths = {
   demo: '/api/demo',
   clip: '/api/clip/terminal',
   point: '/api/point/terminal',
+  pending: '/api/staff/terminal-pending',
 };
 const approvalFile = process.env.GYM_TEST_DESK_APPROVAL_FILE;
 const pointSecret = 'desk-terminal-point-fixture-secret';
@@ -85,6 +86,8 @@ test('branch-scoped terminal checkout excludes duplicate charges and records con
   }
 
   const memberId = await addMember();
+  await json(paths.pending, {}, 401);
+  await json(paths.pending, wrongBranch, 403);
   for (const provider of ['point', 'clip']) {
     await json(paths[provider], { body: { memberId } }, 401);
     await json(paths[provider], { ...wrongBranch, body: { memberId } }, 403);
@@ -123,6 +126,20 @@ test('branch-scoped terminal checkout excludes duplicate charges and records con
   assert.equal(second.amount, settings.price);
   await assertAccess(secondMember, false);
 
+  const pending = await request(base, paths.pending, admin);
+  assert.equal(pending.status, 200);
+  assert.equal(pending.headers.get('cache-control'), 'no-store');
+  const { items } = await pending.json();
+  assert.deepEqual(items.map(({ createdAt, ...item }) => {
+    assert.ok(Number.isFinite(Date.parse(createdAt)));
+    return item;
+  }), [
+    { id: attempt.id, memberId, memberName: 'Socio de prueba', provider: winner, amount: settings.price, status: 'pending' },
+    { id: second.id, memberId: secondMember, memberName: 'Socio de prueba', provider: loser, amount: settings.price, status: 'pending' },
+  ]);
+  assert.deepEqual(await json(paths.pending, { cookie: other.cookie }), { items: [] });
+  assert.deepEqual(await json(paths.pending, { ...admin, headers: { 'x-gym-branch': branch.id } }), { items: [] });
+
   const pointId = winner === 'point' ? attempt.id : second.id;
   const point = pointWebhook(pointId);
   const clip = clipWebhook(winner === 'clip' ? attempt.id : second.id);
@@ -142,6 +159,7 @@ test('branch-scoped terminal checkout excludes duplicate charges and records con
   }
   await assertAccess(memberId, true);
   await assertAccess(secondMember, true);
+  assert.deepEqual(await json(paths.pending, admin), { items: [] });
 
   const { payments } = await json(paths.demo, admin);
   const confirmed = payments.filter((payment) => [memberId, secondMember].includes(payment.memberId));
