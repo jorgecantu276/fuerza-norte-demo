@@ -84,6 +84,18 @@ export async function getWhatsappSettings(branchId: string, rawSearch = '') {
   });
 }
 
+export async function getWhatsappContact(branchId: string, memberId: string) {
+  if (!memberIdPattern.test(memberId)) throw new DemoError('El socio no es válido.');
+  const [contact] = await transact((db) => db.query<{ phone: string | null; consented: boolean }>(`
+    SELECT c.phone, w.phone IS NOT NULL AS consented
+    FROM demo_members m
+    LEFT JOIN demo_member_contacts c ON c.gym_id = m.gym_id AND c.member_id = m.id
+    LEFT JOIN demo_whatsapp_consents w ON w.gym_id = c.gym_id AND w.member_id = c.member_id AND w.phone = c.phone
+    WHERE m.gym_id = $1 AND m.branch_id = $2 AND m.id = $3`, [gym, branchId, memberId]));
+  if (!contact) throw new DemoError('No encontramos a este socio.', 404);
+  return contact;
+}
+
 export async function updateWhatsappSettings(branchId: string, staff: Staff, change: Record<string, unknown>) {
   if (typeof change.enabled === 'boolean' && change.memberId === undefined) {
     if (staff.role !== 'admin') throw new DemoError('Solo administración puede activar los recordatorios.', 403);

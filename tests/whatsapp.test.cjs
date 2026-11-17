@@ -87,7 +87,7 @@ test('scopes consent to a branch and number, and sends one reminder for each upc
   assert.equal(response.status, 200);
   const { staff } = await response.json();
   const cookie = response.headers.get('set-cookie').split(';')[0];
-  const callSettings = (method, branch, input) => settingsRoute[method](request('/api/staff/whatsapp', {
+  const callSettings = (method, branch, input, query = '') => settingsRoute[method](request('/api/staff/whatsapp' + query, {
     method, headers: { cookie, 'x-gym-branch': branch, ...(input ? {'content-type':'application/json'} : {}) },
     body: input ? JSON.stringify(input) : undefined,
   }));
@@ -98,6 +98,8 @@ test('scopes consent to a branch and number, and sends one reminder for each upc
   assert.equal(initial.configured, true);
   const other = await createBranch('Sucursal de prueba');
   const [first, second, third] = members;
+  const profile = (branch, id) => callSettings('GET', branch, undefined, '?memberId=' + encodeURIComponent(id));
+  assert.deepEqual(await (await profile(defaultBranchId, first.id)).json(), { phone: null, consented: false });
 
   await transact(async (db) => {
     await db.query('UPDATE demo_members SET approved = true, paid_through = $2 WHERE gym_id = $1 AND id = ANY($3::uuid[])',
@@ -110,6 +112,9 @@ test('scopes consent to a branch and number, and sends one reminder for each upc
   assert.equal((await callSettings('PATCH', defaultBranchId, { memberId: first.id, consented: true, phone: us, evidence: 'Ficha de alta' })).status, 409);
   assert.equal((await callSettings('PATCH', defaultBranchId, { memberId: first.id, consented: true, phone: mexico, evidence: 'Ficha de alta' })).status, 200);
   assert.equal((await callSettings('PATCH', other.id, { memberId: third.id, consented: true, phone: mexico, evidence: 'Ficha de alta' })).status, 200);
+  assert.deepEqual(await (await profile(defaultBranchId, first.id)).json(), { phone: mexico, consented: true });
+  assert.equal((await profile(defaultBranchId, third.id)).status, 404);
+  assert.equal((await profile(defaultBranchId, 'bad-id')).status, 400);
   assert.equal((await callSettings('PATCH', defaultBranchId, { enabled: true })).status, 200);
   await assert.rejects(updateWhatsappSettings(defaultBranchId, { ...staff, role: 'staff' }, { enabled: false }), { status: 403 });
 

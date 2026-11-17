@@ -1,10 +1,9 @@
 'use client';
 
 import {
-  ArrowUpRight, Check, CircleAlert, Clock3, Copy, MessageCircle, QrCode, Receipt,
-  RotateCcw, Save, Wallet, X,
+  Check, CircleAlert, Clock3, Copy, QrCode, Receipt, RotateCcw, Wallet, X,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { request } from './staff-panels';
 
 const currency = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -24,7 +23,7 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
-function usePanelData<T>(url: string) {
+function usePanelData<T>(url: string, dataRevision?: number) {
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
@@ -33,14 +32,17 @@ function usePanelData<T>(url: string) {
   useEffect(() => {
     let active = true;
     void request<T>(url).then((result) => {
-      if (active) setData(result);
+      if (active) {
+        setData(result);
+        setError('');
+      }
     }).catch((cause: unknown) => {
       if (active) setError(errorMessage(cause, 'No se pudo cargar la información.'));
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [url, revision]);
+  }, [url, revision, dataRevision]);
 
   function reload() {
     setError('');
@@ -59,7 +61,6 @@ type RenewalItem = {
   id: string;
   name: string;
   email: string;
-  phone: string | null;
   paidThroughDate: string;
   status: 'due' | 'overdue';
   days: number;
@@ -75,117 +76,46 @@ function renewalTiming(item: RenewalItem) {
   return 'Venció hace ' + Math.abs(item.days) + ' días';
 }
 
-function whatsappMessage(item: RenewalItem, link: string) {
-  const greeting = 'Hola, ' + item.name + '. Te escribimos de Fuerza Norte.';
-  const date = dayFormat.format(new Date(item.paidThroughDate + 'T12:00:00Z'));
-  const membership = item.status === 'overdue'
-    ? 'Tu membresía venció el ' + date + '.'
-    : 'Tu membresía vence el ' + date + '.';
-  return [greeting, membership, 'Puedes consultar tu membresía y renovarla aquí: ' + link].join('\n\n');
-}
-
-export function RenewalQueue() {
-  const { data, setData, error: loadError, loading, reload } = usePanelData<Renewals>('/api/staff/renewals');
+export function RenewalQueue({ onOpenMember, selectedMemberId, revision }: {
+  onOpenMember: (id: string) => void;
+  selectedMemberId?: string;
+  revision?: number;
+}) {
+  const { data, error, loading, reload } = usePanelData<Renewals>('/api/staff/renewals', revision);
   const [filter, setFilter] = useState<RenewalFilter>('all');
-  const [editing, setEditing] = useState<string | null>(null);
-  const [phone, setPhone] = useState('');
-  const [prepared, setPrepared] = useState<{ id: string; href: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
   const items = data?.items ?? [];
   const filtered = items.filter((item) => filter === 'all' || item.status === filter);
   const due = items.filter((item) => item.status === 'due').length;
 
-  function edit(item: RenewalItem) {
-    setEditing(item.id);
-    setPhone(item.phone ?? '');
-    setPrepared(null);
-    setError('');
-    setNotice('');
-  }
-
-  async function savePhone(event: FormEvent<HTMLFormElement>, memberId: string) {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      const result = await request<{ phone: string | null }>('/api/staff/renewals', { memberId, phone }, 'PATCH');
-      setData((current) => current ? {
-        items: current.items.map((item) => item.id === memberId ? { ...item, phone: result.phone } : item),
-      } : current);
-      setEditing(null);
-      setNotice(result.phone ? 'Número de WhatsApp guardado.' : 'Número de WhatsApp eliminado.');
-    } catch (cause) {
-      setError(errorMessage(cause, 'No se pudo guardar el número.'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function prepareMessage(item: RenewalItem) {
-    if (!item.phone || !/^\+[1-9]\d{7,14}$/.test(item.phone)) return;
-    setBusy(true);
-    setPrepared(null);
-    setNotice('');
-    setError('');
-    try {
-      const { url } = await request<{ url: string }>('/api/member/link', { memberId: item.id });
-      const link = new URL(url, window.location.origin);
-      if (link.origin !== window.location.origin) throw new Error('El enlace de renovación no es válido.');
-      const whatsapp = new URL('https://wa.me/' + item.phone.slice(1));
-      whatsapp.searchParams.set('text', whatsappMessage(item, link.toString()));
-      setPrepared({ id: item.id, href: whatsapp.toString() });
-    } catch (cause) {
-      setError(errorMessage(cause, 'No se pudo preparar el mensaje.'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <section className="card table-card" aria-labelledby="renewals-title">
       <div className="card-heading table-heading">
-        <div><h2 id="renewals-title">Renovaciones</h2><p>Membresías vencidas o por vencer en los próximos 7 días.</p></div>
-        <RefreshButton label="Actualizar renovaciones" onClick={() => { setPrepared(null); setNotice(''); setError(''); reload(); }} disabled={loading || busy} />
+        <div><h2 id="renewals-title">Vencimientos</h2><p>Membresías vencidas o que vencen en los próximos 7 días.</p></div>
+        <RefreshButton label="Actualizar vencimientos" onClick={reload} disabled={loading} />
       </div>
       <div className="pilot-toolbar">
         <label>Mostrar
-          <select value={filter} disabled={busy} onChange={(event) => { setFilter(event.target.value as RenewalFilter); setEditing(null); setPrepared(null); }}>
+          <select value={filter} onChange={(event) => setFilter(event.target.value as RenewalFilter)}>
             <option value="all">Todas ({items.length})</option><option value="due">Por vencer ({due})</option><option value="overdue">Vencidas ({items.length - due})</option>
           </select>
         </label>
-        {notice && <p role="status">{notice}</p>}
-        {(error || loadError) && <p className="form-error" role="alert">{error || loadError}</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
       </div>
       <div className="table-scroll"><table className="pilot-table">
-        <thead><tr><th scope="col">Socio</th><th scope="col">Vigencia</th><th scope="col">Seguimiento</th></tr></thead>
+        <thead><tr><th scope="col">Socio</th><th scope="col">Vigencia</th></tr></thead>
         <tbody>
           {filtered.map((item) => (
-            <tr key={item.id}>
-              <td><strong>{item.name}</strong><small>{item.email}</small></td>
-              <td><span className={'status ' + (item.status === 'overdue' ? 'status-expired' : 'status-pending')}><i />{renewalTiming(item)}</span><small>{dayFormat.format(new Date(item.paidThroughDate + 'T12:00:00Z'))}</small></td>
+            <tr key={item.id} className={item.id === selectedMemberId ? 'is-selected' : undefined}>
               <td>
-                {editing === item.id ? <form className="pilot-phone" onSubmit={(event) => void savePhone(event, item.id)}>
-                  <label>WhatsApp<input type="tel" autoComplete="off" maxLength={25} value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+52 o +1 con lada" disabled={busy} /></label>
-                  <div className="pilot-row-actions">
-                    <button className="button button-primary compact" type="submit" disabled={busy}><Save size={13} /> Guardar</button>
-                    <button className="icon-button" type="button" disabled={busy} aria-label="Cancelar edición" onClick={() => setEditing(null)}><X size={15} /></button>
-                  </div>
-                </form> : <>
-                  {item.phone && <small className="pilot-contact">{item.phone}</small>}
-                  <div className="pilot-row-actions">
-                    {prepared?.id === item.id
-                      ? <a className="button button-primary compact" href={prepared.href} target="_blank" rel="noopener noreferrer"><MessageCircle size={14} /> Abrir WhatsApp <ArrowUpRight size={13} /></a>
-                      : item.phone && <button className="button button-secondary compact" type="button" onClick={() => void prepareMessage(item)} disabled={busy}><MessageCircle size={14} /> Preparar mensaje</button>}
-                    <button className="text-button" type="button" onClick={() => edit(item)} disabled={busy}>{item.phone ? 'Editar número' : 'Agregar WhatsApp'}</button>
-                  </div>
-                </>}
+                <button className="person-button" type="button" aria-label={'Abrir ficha de ' + item.name}
+                  aria-pressed={selectedMemberId === undefined ? undefined : item.id === selectedMemberId} onClick={() => onOpenMember(item.id)}>
+                  <span><strong>{item.name}</strong><small>{item.email}</small></span>
+                </button>
               </td>
+              <td><span className={'status ' + (item.status === 'overdue' ? 'status-expired' : 'status-pending')}><i />{renewalTiming(item)}</span><small>{dayFormat.format(new Date(item.paidThroughDate + 'T12:00:00Z'))}</small></td>
             </tr>
           ))}
-          {!filtered.length && <tr><td className="empty-state" colSpan={3}>{loading ? 'Cargando renovaciones…' : loadError ? 'No hay datos disponibles.' : 'No hay socios en esta lista.'}</td></tr>}
+          {!filtered.length && <tr><td className="empty-state" colSpan={2}>{loading ? 'Cargando vencimientos…' : error ? 'No hay datos disponibles.' : 'No hay socios en esta lista.'}</td></tr>}
         </tbody>
       </table></div>
     </section>
@@ -272,7 +202,7 @@ function TenderSummary({ totals }: { totals: TenderTotals }) {
   </dl>;
 }
 
-export function CashClosing() {
+export function CashClosing({ onOpenIssues }: { onOpenIssues?: () => void }) {
   const { data, setData, error: loadError, loading, reload } = usePanelData<CashState>('/api/staff/cash');
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -308,7 +238,7 @@ export function CashClosing() {
   return <div className="dashboard-grid cash-layout">
     <section className="card simple-card" aria-labelledby="cash-turn-title">
       <div className="card-heading">
-        <div><h2 id="cash-turn-title">{shift ? 'Turno abierto' : 'Caja'}</h2>{shift && <p>Desde {timeFormat.format(new Date(shift.openedAt))}</p>}</div>
+        <div><h2 id="cash-turn-title">{shift ? 'Turno abierto' : data ? 'Caja cerrada' : 'Turno de caja'}</h2>{shift && <p>Desde {timeFormat.format(new Date(shift.openedAt))}</p>}</div>
         <RefreshButton label="Actualizar caja" onClick={reload} disabled={loading || busy} />
       </div>
       {shift && <>
@@ -317,7 +247,10 @@ export function CashClosing() {
           <div className="cash-expected"><dt>Efectivo esperado</dt><dd>{money(shift.expectedAmount)}</dd></div>
         </dl>
         <TenderSummary totals={shift.totals} />
-        {Boolean(shift.unapplied) && <p className="inline-note"><CircleAlert size={16} /> {money(shift.unapplied ?? 0)} en pagos por revisar.</p>}
+        {Boolean(shift.unapplied) && <div className="inline-note">
+          <CircleAlert size={16} aria-hidden /> <span>{money(shift.unapplied ?? 0)} en pagos por revisar.</span>
+          {onOpenIssues && <button className="text-button" type="button" onClick={onOpenIssues}>Ver incidencias</button>}
+        </div>}
       </>}
       {(error || loadError) && <p className="form-error" role="alert">{error || loadError}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -389,7 +322,7 @@ export function MemberQr({ memberId, memberPortal }: { memberId: string; memberP
   }
 
   return <div className="member-qr">
-    <h3>Entrada con QR</h3>
+    <h2>Entrada con QR</h2>
     <p>Muestra el código en recepción. Se puede usar una vez.</p>
     <button className="button button-secondary" type="button" disabled={busy} onClick={() => void generate()}><QrCode size={18} />{busy ? 'Generando…' : pass ? 'Generar otro código' : 'Generar código de entrada'}</button>
     {expired && <p role="status">El código venció. Genera uno nuevo para entrar.</p>}
@@ -410,32 +343,27 @@ type CheckInResult = { allowed: boolean; message: string; memberName?: string };
 type RecentCheckIn = { id: string; memberName: string; checkedInAt: string };
 
 export function StaffQrCheckIn() {
+  const { data, reload } = usePanelData<{ items: RecentCheckIn[] }>('/api/staff/check-in');
+  const input = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CheckInResult | null>(null);
   const [error, setError] = useState('');
-  const [recent, setRecent] = useState<RecentCheckIn[]>([]);
-
-  async function refreshRecent() {
-    try {
-      const { items } = await request<{ items: RecentCheckIn[] }>('/api/staff/check-in');
-      setRecent(items.slice(0, 3));
-    } catch {
-      setRecent([]);
-    }
-  }
+  const recent = data?.items.slice(0, 3) ?? [];
 
   async function checkIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!code.trim()) return;
+    const value = code.trim();
+    if (busy || !value) return;
+    input.current?.focus();
     setBusy(true);
     setError('');
     setResult(null);
     try {
-      const received = await request<CheckInResult>('/api/staff/check-in', { code: code.trim() });
+      const received = await request<CheckInResult>('/api/staff/check-in', { code: value });
       setResult(received);
       setCode('');
-      if (received.allowed) void refreshRecent();
+      if (received.allowed) reload();
     } catch (cause) {
       setError(errorMessage(cause, 'No se pudo verificar el código.'));
     } finally {
@@ -443,20 +371,19 @@ export function StaffQrCheckIn() {
     }
   }
 
-  return <details className="staff-qr" onToggle={(event) => { if (event.currentTarget.open) void refreshRecent(); }}>
-    <summary><QrCode size={17} /> Entrada con QR</summary>
-    <form className="stack" onSubmit={(event) => void checkIn(event)}>
-      <label>Código de entrada<input value={code} maxLength={256} onChange={(event) => setCode(event.target.value)} autoComplete="off" spellCheck={false} required /></label>
-      <p>Pega el código o usa un lector QR que funcione como teclado.</p>
-      <button className="button button-secondary compact" type="submit" disabled={busy || !code.trim()}><Check size={15} /> Validar entrada</button>
+  return <div className="staff-qr">
+    <form className="staff-qr-form" onSubmit={(event) => void checkIn(event)}>
+      <label className="staff-qr-input">Código QR<input ref={input} value={code} maxLength={256} onChange={(event) => setCode(event.target.value)}
+        placeholder="Escanea o pega el código" autoComplete="off" autoCapitalize="none" spellCheck={false} readOnly={busy} required /></label>
+      <button className="button button-secondary" type="submit" disabled={busy || !code.trim()}>Validar entrada</button>
     </form>
-    {error && <div className="door-result door-denied" role="alert"><CircleAlert size={16} />{error}</div>}
-    {result && <div className={'door-result ' + (result.allowed ? 'door-allowed' : 'door-denied')} role="status">
-      {result.allowed ? <Check size={16} /> : <X size={16} />}<div><strong>{result.message}</strong>{result.memberName && <small>{result.memberName}</small>}</div>
+    {error && <div className="staff-qr-result is-denied" role="alert"><CircleAlert size={16} aria-hidden />{error}</div>}
+    {result && <div className={'staff-qr-result ' + (result.allowed ? 'is-allowed' : 'is-denied')} role="status">
+      {result.allowed ? <Check size={16} aria-hidden /> : <X size={16} aria-hidden />}<div><strong>{result.message}</strong>{result.memberName && <small>{result.memberName}</small>}</div>
     </div>}
-    {recent.length > 0 && <div className="staff-qr-history">
-      <strong>Entradas recientes con QR</strong>
+    {recent.length > 0 && <details className="staff-qr-history">
+      <summary>Entradas recientes con QR</summary>
       <ul>{recent.map((entry) => <li key={entry.id}><span>{entry.memberName}</span><time dateTime={entry.checkedInAt}>{timeFormat.format(new Date(entry.checkedInAt))}</time></li>)}</ul>
-    </div>}
-  </details>;
+    </details>}
+  </div>;
 }

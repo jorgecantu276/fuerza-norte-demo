@@ -16,21 +16,21 @@ Abre http://127.0.0.1:3000 e inicia sesión. El primer inicio de sesión válido
 ## Personal e importación de socios
 
 - **Configuración → Sucursales y cuentas del personal.** Administración crea sucursales, cambia entre ellas desde el encabezado y asigna una sucursal a cada cuenta de recepción. Recepción solo puede consultar y operar su sucursal, incluso cuando importa socios, registra cobros o usa el simulador. Las cuentas anteriores de recepción conservan su acceso a la sucursal inicial. El reloj de la demo y las reglas de facturación se comparten entre sucursales y los controla administración.
-- **Socios → Importar CSV.** Descarga la plantilla con las columnas `nombre,correo,vigente_hasta`. Sube un CSV UTF-8 de hasta 1,000 socios y 256 KB. Se admiten separadores de coma o punto y coma. Usa `AAAA-MM-DD` o deja la fecha vacía cuando no haya periodo pagado. Los correos existentes se omiten y los errores bloquean la confirmación. La vigencia incluye todo el día indicado en Matamoros. La importación conserva la vigencia, sin contabilizar un cobro ni registrar la huella.
+- **Recepción → Socios → Importar CSV.** Descarga la plantilla con las columnas `nombre,correo,vigente_hasta`. Sube un CSV UTF-8 de hasta 1,000 socios y 256 KB. Se admiten separadores de coma o punto y coma. Usa `AAAA-MM-DD` o deja la fecha vacía cuando no haya periodo pagado. Los correos existentes se omiten y los errores bloquean la confirmación. La vigencia incluye todo el día indicado en Matamoros. La importación conserva la vigencia, sin contabilizar un cobro ni registrar la huella.
 - **Portal del socio.** Recepción comparte un enlace individual con siete días de vigencia. El socio abre su propia ficha. Su sesión no autoriza las vistas ni las acciones de recepción.
 
 ## Recorrido de venta
 
-1. En **Portal de socios**, registra un socio. En **Recepción**, aprueba la solicitud y simula el registro de huella.
-2. Registra un pago en recepción. También puedes mostrar un pago en línea simulado o abrir Stripe Sandbox si está configurado.
-3. En **Simulador**, selecciona el socio y simula el acceso. Avanza el reloj hasta el vencimiento y vuelve a probar. Registra una renovación y prueba de nuevo con el mismo socio.
-4. Registra un pase y marca la entrada desde recepción. El visitante usa el pase sin registrar una huella.
-5. Restablece los datos de demostración entre presentaciones.
+1. En **Recepción**, agrega un socio y selecciona su ficha. Aprueba la solicitud y registra su huella simulada.
+2. Registra la mensualidad en la ficha y prueba su entrada. Desde **Ver portal** puedes mostrar el pago en línea, el QR y las reservas del socio.
+3. En **Configuración → Simulador de acceso**, avanza el reloj al vencimiento del socio seleccionado. Vuelve a recepción, prueba su entrada, registra una renovación y prueba de nuevo.
+4. En **Recepción → Pases de día**, cobra un pase y marca la entrada. El visitante usa el pase sin registrar una huella.
+5. En **Caja**, revisa el turno, los pagos y las incidencias. Desde **Simulador de acceso** puedes restablecer la demo entre presentaciones.
 
 ## Operación en recepción
 
-- **Socios → Clases.** Recepción programa una clase, fija su cupo y consulta las reservas. Un socio con membresía vigente al inicio de la clase reserva desde su portal. Si se llena, entra a la lista de espera. Una cancelación libera el lugar para el primer socio en espera que siga cumpliendo los requisitos.
-- **Cobros → Renovaciones.** Consulta membresías vencidas y las que vencen en los próximos siete días. Recepción puede abrir WhatsApp con un borrador y el enlace del socio. Con WhatsApp Business configurado, puede registrar el consentimiento para enviar avisos automáticos.
+- **Clases.** Recepción programa una clase, fija su cupo y consulta las reservas. Un socio con membresía vigente al inicio de la clase reserva desde su portal. Si se llena, entra a la lista de espera. Una cancelación libera el lugar para el primer socio en espera que siga cumpliendo los requisitos.
+- **Recepción → Renovaciones.** Consulta membresías vencidas y las que vencen en los próximos siete días. Selecciona al socio para abrir la misma ficha del directorio, registrar el pago o preparar un mensaje en WhatsApp. El número y el consentimiento se gestionan desde la ficha.
 - **Incidencias de pago.** Revisa cobros fallidos, disputas, reembolsos notificados y pagos que llegaron sin extender la vigencia. Un administrador puede marcar la incidencia como revisada. La revisión conserva el movimiento original.
 - **Corte de caja.** Abre el turno con un fondo, registra los cobros y compara el efectivo esperado con el conteo. Transferencias, terminal y cobros en línea aparecen por separado. El cierre guarda los totales del turno.
 - **Cobro de membresía en terminal.** En la ficha del socio, elige Clip o Mercado Pago Point y selecciona **Enviar a la terminal**. El monto se toma de la mensualidad. Completa el cobro en el lector y selecciona **Consultar pago** para ver el resultado. Si cierras la ficha, al volver puedes consultar el cobro pendiente. La confirmación del proveedor registra el pago y actualiza la vigencia, incluso si la ficha está cerrada. Para registrar un cobro que ya se hizo por separado, usa **Terminal manual**.
@@ -72,7 +72,7 @@ Configura `OPENPAY_SANDBOX_MERCHANT_ID` y `OPENPAY_SANDBOX_PRIVATE_KEY` de una c
 
 Completa las variables `WHATSAPP_*` de `.env.example` y fija `APP_BASE_URL` al origen HTTPS. Usa una plantilla aprobada por Meta con dos campos de texto, nombre y fecha, y un botón que apunte a `APP_BASE_URL/?vista=socio&acceso={{1}}`, con el origen real en lugar de `APP_BASE_URL`. Programa una tarea cada 10 a 15 minutos que envíe POST a `/api/jobs/whatsapp` con `Authorization: Bearer <WHATSAPP_JOB_SECRET>` mediante un programador que guarde el secreto.
 
-En **Cobros → Renovaciones**, administración activa la función por sucursal y recepción registra el consentimiento del socio para el número guardado. El aviso se programa desde tres días antes del vencimiento, con un envío por socio y fecha de renovación. El estado «Aceptado por WhatsApp» indica que Meta aceptó la solicitud.
+En **Configuración → Recordatorios por WhatsApp**, administración activa la función por sucursal. Recepción registra el consentimiento para el número desde la ficha del socio. El aviso se programa desde tres días antes del vencimiento, con un envío por socio y fecha de renovación. El estado «Aceptado por WhatsApp» indica que Meta aceptó la solicitud.
 
 ## Verificación
 
